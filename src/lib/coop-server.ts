@@ -82,3 +82,20 @@ export function roomCommand(body: Record<string, unknown>, token: string) {
   }
   return { view: snapshot(room, player) };
 }
+
+export function listRooms() {
+  prune();
+  return Array.from(rooms.values(), room => {
+    advance(room);
+    return {
+      code: room.code, matchId: room.matchId,
+      players: room.players.map(p => p.name),
+      phase: room.started ? room.game.phase : "waiting",
+    };
+  });
+}
+
+export function closeRoom(code: string, matchId: string) {
+  if (rooms.get(code)?.matchId !== matchId) throw new RoomError("Комната уже закрыта.", 404);
+  rooms.delete(code);
+}

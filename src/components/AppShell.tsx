@@ -90,6 +90,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           <span className="local-label">
             <Link href="/coop">Игра вдвоём</Link>
           </span>
+          <Link href="/admin">Администратор</Link>
           <button onClick={() => setRulesOpen(true)}>
             Как играть <span aria-hidden="true">↗</span>
           </button>
