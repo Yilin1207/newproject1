@@ -31,8 +31,10 @@ import {
   type Vec3,
 } from "./model";
 import "./game.css";
+import type { CoopControls } from "@/lib/coop-types";
 
 type Props = {
+  coop?: CoopControls;
   character: CharacterId;
   name: string;
   reducedMotion: boolean;
@@ -178,7 +180,10 @@ const MiniMap = memo(function MiniMap({
 });
 
 export default function Game(props: Props) {
-  const [game, setGame] = useState(() => createGame(props.character));
+  const [soloGame, setGame] = useState(() => createGame(props.character));
+  const game = props.coop?.view.game ?? soloGame;
+  const move = props.coop?.move;
+  const act = props.coop?.act;
   const gameRef = useRef(game);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -233,9 +238,10 @@ export default function Game(props: Props) {
   }, []);
   const onReady = useCallback(() => setReady(true), []);
   const onError = useCallback(() => setLoadError(true), []);
-  const onPosition = useCallback((p: Vec3) => setPosition(p), []);
+  const onPosition = useCallback((p: Vec3) => { setPosition(p); move?.(p); }, [move]);
   const action = useCallback(() => {
     if (!activeRef.current) return;
+    if (act) { act("interact", controls.current.position); return; }
     const before = gameRef.current;
     const next = interact(before, controls.current.position);
     if (
@@ -245,8 +251,9 @@ export default function Game(props: Props) {
     )
       sound.current?.chime();
     update(next);
-  }, [update]);
+  }, [update, act]);
   const toss = useCallback(() => {
+    if (act && activeRef.current) { act("throw", controls.current.position, controls.current.facing); return; }
     if (activeRef.current && gameRef.current.carried) {
       setThrowOrigin({
         id: gameRef.current.carried,
@@ -260,7 +267,7 @@ export default function Game(props: Props) {
         ),
       );
     }
-  }, [update]);
+  }, [update, act]);
 
   useEffect(() => {
     const original = document.body.style.overflow;
@@ -297,6 +304,7 @@ export default function Game(props: Props) {
     } catch {}
   }, [settings, active, game.phase]);
   useEffect(() => {
+    if (act) return;
     let previous = performance.now();
     const interval = window.setInterval(() => {
       const now = performance.now();
@@ -305,7 +313,7 @@ export default function Game(props: Props) {
       if (activeRef.current) update(advanceGame(gameRef.current, delta));
     }, 100);
     return () => clearInterval(interval);
-  }, [update]);
+  }, [update, act]);
   useEffect(() => {
     if (game.phase === "finished" && !completed.current) {
       completed.current = true;
@@ -451,6 +459,7 @@ export default function Game(props: Props) {
       >
         <SceneBoundary key={session} onExit={props.onExit} onError={onError}>
           <Engine
+            partner={props.coop?.view.partner}
             game={game}
             controls={controls}
             active={active}
@@ -475,6 +484,7 @@ export default function Game(props: Props) {
           </button>
         </div>
       )}
+      {props.coop?.error && <p role="alert" className="absolute top-2 left-2 z-50 rounded bg-white p-3 text-black">{props.coop.error}</p>}
       {loadError && (
         <div className="game-loading" role="alert">
           <span className="game-eyebrow">НЕ УДАЛОСЬ ОТКРЫТЬ 3D-СЦЕНУ</span>
@@ -706,7 +716,7 @@ export default function Game(props: Props) {
                   <p>{goal.title}</p>
                 </div>
                 <div className="game-result-actions">
-                  <button className="game-button" onClick={restart}>
+                  <button className="game-button" onClick={act ? props.onExit : restart}>
                     Новая история ↻
                   </button>
                   <button
@@ -730,8 +740,8 @@ export default function Game(props: Props) {
             <div className="game-shade">
               <section className="game-panel game-pause">
                 <span className="game-eyebrow">МОЖНО НЕМНОГО ВЫДОХНУТЬ</span>
-                <h2>Район подождёт</h2>
-                <p>Игра на паузе. Таймер остановлен.</p>
+                <h2>Пауза</h2>
+                <p>{act ? "Общий таймер продолжает идти." : "Таймер остановлен."}</p>
                 <button
                   className="game-button"
                   onClick={() => {
@@ -821,7 +831,8 @@ export default function Game(props: Props) {
                 <button
                   className="game-button"
                   onClick={() => {
-                    update(beginStorm(gameRef.current));
+                    if (act) act("storm", controls.current.position);
+                    else update(beginStorm(gameRef.current));
                     setConfirmStorm(false);
                   }}
                 >

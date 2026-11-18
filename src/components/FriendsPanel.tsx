@@ -1,4 +1,5 @@
 import { Icon } from "./ui";
+import Link from "next/link";
 
 export default function FriendsPanel() {
   return (
@@ -10,10 +11,9 @@ export default function FriendsPanel() {
         </div>
       </div>
       <div className="px-5 py-6 text-center">
-        <p className="text-sm font-medium">Пока играем в одиночку</p>
+        <Link className="button-secondary" href="/coop">Пригласить друга</Link>
         <p className="mt-2 text-xs leading-6 text-muted">
-          Подключение друзей и их статус в сети пока недоступны.
-          Вы можете пройти историю самостоятельно.
+          Создайте комнату и передайте другу её код.
         </p>
       </div>
     </section>

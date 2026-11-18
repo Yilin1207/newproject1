@@ -368,7 +368,7 @@ export default function ProfilePage() {
                       )}
                       <span>
                         <Icon name="people" className="h-3 w-3" />
-                        Одиночная игра
+                        {result.mode === "coop" ? "Игра вдвоём" : "Одиночная игра"}
                       </span>
                       {result.durationSeconds !== undefined && (
                         <span>

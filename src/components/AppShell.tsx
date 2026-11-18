@@ -56,7 +56,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           </nav>
           <div className="header-actions">
             <details className="friends-menu" key={pathname}>
-              <summary aria-label="Друзья — сетевая игра недоступна">
+              <summary aria-label="Игра с другом">
                 <Icon name="people" className="h-5 w-5" />
               </summary>
               <div className="friends-dropdown">
@@ -88,7 +88,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </span>
         <div>
           <span className="local-label">
-            <span /> Локальная игра
+            <Link href="/coop">Игра вдвоём</Link>
           </span>
           <button onClick={() => setRulesOpen(true)}>
             Как играть <span aria-hidden="true">↗</span>
@@ -152,7 +152,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           </span>
         </div>
         <p className="my-5 text-xs leading-5 text-muted">
-          На подготовку — 10 минут. Сетевая игра пока недоступна. Результаты
+          На подготовку — 10 минут. Для игры вдвоём войдите в одну комнату по коду. Результаты
           сохраняются в этом браузере.
         </p>
         <button

@@ -54,7 +54,7 @@ export default function LobbyPage() {
     if (!room) return;
     try {
       await navigator.clipboard.writeText(room.code);
-      setNotice("Код скопирован. Сетевая игра появится позже.");
+      setNotice("Код одиночной комнаты скопирован.");
     } catch {
       setNotice(
         `Не удалось скопировать автоматически. Код комнаты: ${room.code}`,
@@ -117,7 +117,7 @@ export default function LobbyPage() {
       >
         Выберите героя. Остальное — в ваших руках.
       </SectionTitle>
-      <span className="lobby-local-badge"><span /> Локальная игра</span>
+      <Link className="button-secondary" href="/coop">Играть вдвоём</Link>
       </div>
       <ol className="lobby-steps" aria-label="Подготовка к игре">
         {["Комната", "Ваш герой", "Начало истории"].map((label, index) => {
@@ -183,16 +183,15 @@ export default function LobbyPage() {
             <span className="lobby-join-icon">
               <Icon name="people" />
             </span>
-            <h2 className="mt-5 text-xl font-semibold">Войти по коду</h2>
+            <h2 className="mt-5 text-xl font-semibold">Комната на двоих</h2>
             <p className="mt-3 text-sm leading-6 text-muted">
-              Подключение к другим игрокам пока недоступно.
-              Создайте локальную комнату, чтобы начать свою историю.
+              Пригласите друга в общий район или войдите по его коду.
             </p>
             <p
               id="join-help"
               className="lobby-local-note"
             >
-              Сейчас игра работает локально. Подключение друзей появится позже.
+              <Link className="button-secondary" href="/coop">Создать комнату или ввести код</Link>
             </p>
           </section>
         </div>

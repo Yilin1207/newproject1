@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { getOutcome, type GameState } from "../game/model";
 
 export const characters = [
   {
@@ -43,6 +44,7 @@ export type DemoRoom = {
   power: Power;
 };
 export type Result = {
+  mode?: "coop";
   id: string;
   date: string;
   title: string;
@@ -124,6 +126,7 @@ function parse(raw: string | null): DemoState {
             .slice(0, 30)
             .map((r: Result) => ({
               id: r.id,
+              ...(r.mode === "coop" ? { mode: r.mode } : {}),
               date: r.date,
               title: r.title,
               score: r.score,
@@ -273,4 +276,17 @@ export function finishDemo(details: {
 export function clearHistory() {
   initialize();
   update({ ...state, history: [] });
+}
+
+export function saveCoopResult(id: string, game: GameState) {
+  initialize();
+  if (state.history.some(result => result.id === id)) return !storageError;
+  const outcome = getOutcome(game);
+  const result: Result = {
+    id, mode: "coop", date: new Date().toISOString(), title: outcome.title, score: outcome.score,
+    power: game.power, bridge: game.bridge, character: game.character, suppliesCount: outcome.suppliesCount,
+    personalComplete: outcome.personalComplete, durationSeconds: Math.round(game.elapsed + game.stormElapsed),
+  };
+  update({ ...state, history: [result, ...state.history].slice(0, 30) });
+  return !storageError;
 }
