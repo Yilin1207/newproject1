@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import AccountProvider from "@/components/AccountProvider";
 import AppShell from "@/components/AppShell";
 
 export const metadata: Metadata = {
@@ -14,7 +15,7 @@ export default function RootLayout({
   return (
     <html lang="ru">
       <body>
-        <AppShell>{children}</AppShell>
+        <AccountProvider><AppShell>{children}</AppShell></AccountProvider>
       </body>
     </html>
   );

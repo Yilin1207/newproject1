@@ -4,7 +4,7 @@
 
 ## Запуск
 
-Требуются Node.js 20.9 или новее и npm, как указано в `package.json`.
+Требуются Node.js 22.13 или новее и npm, как указано в `package.json`.
 
 ```sh
 npm install

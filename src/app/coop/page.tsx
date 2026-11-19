@@ -1,5 +1,7 @@
 "use client";
 
+import AccountFriends from "@/components/AccountFriends";
+import { useAccount } from "@/components/AccountProvider";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -29,6 +31,7 @@ function remember(ticket: Ticket | null) {
 }
 export default function CoopPage() {
   const profile = useDemo();
+  const { account, refresh } = useAccount();
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const [view, setView] = useState<RoomView | null>(null);
   const [code, setCode] = useState("");
@@ -80,43 +83,45 @@ export default function CoopPage() {
     void sync(ticket);
     return () => { stopped = true; clearTimeout(timer); };
   }, [ticket, reset]);
-  async function enter(action: "create" | "join") {
+  async function enter(action: "create" | "join" | "invite" | "acceptInvite" | "resume", options: { friend?: string; code?: string; matchId?: string } = {}) {
     setBusy(true);
     setError("");
     try {
-      const data = await request({ action, code, name: profile.name, character: profile.character });
+      const data = await request({ action, code, name: profile.name, character: profile.character, ...options });
       const session = { code: data.view.code, token: data.token! };
       remember(session);
       setView(data.view);
       setTicket(session);
     } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
+    finally { setBusy(false); void refresh(); }
   }
   async function leave() {
     if (!ticket) return;
     try {
       await request({ action: "leave", code: ticket.code }, ticket.token);
       reset();
+      void refresh();
     } catch (e) { setError((e as Error).message); }
   }
   const move = useCallback((p: Vec3) => { position.current = p; }, []);
   const act = useCallback((action: GameAction, p: Vec3, facing?: Vec3) => {
     if (pending.current.length < 4) pending.current.push({ action, position: { ...p }, facing: facing && { ...facing } });
   }, []);
-  if (view?.started && ticket) return <Game character={view.game.character} name={profile.name} hints={profile.notifications}
+  if (view?.started && ticket) return <Game character={view.game.character} name={view.selfName} hints={profile.notifications}
     reducedMotion={profile.reducedMotion} coop={{ view, move, act, error }} onExit={leave}
     onComplete={(game: GameState) => saveCoopResult(view.matchId, game)} />;
-  return <section className="card mx-auto max-w-xl p-7">
+  return <><section className="card mx-auto max-w-xl p-7">
     <h1 className="text-2xl font-semibold">Игра вдвоём</h1>
     {error && <p role="alert" className="my-3">{error}</p>}
     {ticket ? <>
+      {view?.invited ? <p className="mt-5" role="status">Приглашение отправлено игроку <strong>{view.invited}</strong>. Когда друг примет его, начнётся игра.</p> : <>
       <p className="mt-5">Передайте другу код комнаты</p>
       <strong className="block my-3 text-3xl tracking-widest">{ticket.code}</strong>
-      <p>Когда второй игрок войдёт по коду, начнётся общая подготовка района.</p>
+      <p>Когда второй игрок войдёт по коду, начнётся общая подготовка района.</p></>}
       <button className="button-secondary mt-5" onClick={leave}>Покинуть комнату</button>
     </> : <>
       <p className="my-4">Выберите героя в профиле, создайте комнату и передайте код другу. Оба игрока должны открыть один сервер.</p>
-      <p className="mb-4">{profile.name} · {characters.find(c => c.id === profile.character)?.name}</p>
+      <p className="mb-4">{account?.username ?? profile.name} · {characters.find(c => c.id === profile.character)?.name}</p>
       <button disabled={busy} className="button-primary" onClick={() => enter("create")}>Создать комнату на двоих</button>
       <form className="mt-6" onSubmit={e => { e.preventDefault(); void enter("join"); }}>
         <label htmlFor="coop-code">Код комнаты друга</label>
@@ -125,5 +130,8 @@ export default function CoopPage() {
       </form>
     </>}
     <Link className="block mt-6 underline" href="/lobby">В лобби</Link>
-  </section>;
+  </section>
+    {!ticket && <AccountFriends busy={busy} invite={friend => void enter("invite", { friend })}
+      join={(room, resume) => void enter(resume ? "resume" : "acceptInvite", room)} />}
+  </>;
 }

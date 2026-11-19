@@ -1,7 +1,11 @@
+"use client";
+
+import { useAccount } from "./AccountProvider";
 import { Icon } from "./ui";
 import Link from "next/link";
 
 export default function FriendsPanel() {
+  const { account } = useAccount();
   return (
     <section className="friends-panel" aria-label="Друзья">
       <div className="friends-heading">
@@ -11,9 +15,9 @@ export default function FriendsPanel() {
         </div>
       </div>
       <div className="px-5 py-6 text-center">
-        <Link className="button-secondary" href="/coop">Пригласить друга</Link>
+        <Link className="button-secondary" href="/coop#friends">Аккаунт и друзья</Link>
         <p className="mt-2 text-xs leading-6 text-muted">
-          Создайте комнату и передайте другу её код.
+          {account ? `Друзей: ${account.friends.length} · Заявок: ${account.incoming.length} · Приглашений: ${account.invitations.length}` : "Создайте аккаунт, чтобы приглашать друзей в игру."}
         </p>
       </div>
     </section>

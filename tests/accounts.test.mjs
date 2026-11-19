@@ -1,0 +1,43 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { authenticate, changeFriendship, currentUser, friendsWith, friendshipLists, logout } from "../src/lib/accounts.ts";
+import { roomCommand, socialRooms } from "../src/lib/coop-server.ts";
+
+test("accounts retain confirmed friendships and reserve a room for the invited friend", async () => {
+  process.env.DISTRICT_ACCOUNT_DB = ":memory:";
+  const host = await authenticate(true, "Мира", "host-password");
+  const guest = await authenticate(true, "Саша", "guest-password");
+  assert.equal(currentUser(host.token), "мира");
+  await assert.rejects(authenticate(true, "МИРА", "another-password"), /занят/);
+  await assert.rejects(authenticate(false, "Мира", "wrong-password"), /Неверный/);
+  changeFriendship(host.username, "request", guest.username);
+  changeFriendship(host.username, "accept", guest.username);
+  assert.equal(friendsWith(host.username, guest.username), false);
+  changeFriendship(guest.username, "decline", host.username);
+  assert.deepEqual(friendshipLists(host.username).outgoing, []);
+  changeFriendship(host.username, "request", guest.username);
+  changeFriendship(guest.username, "accept", host.username);
+  logout(guest.token);
+  assert.equal(currentUser(guest.token), undefined);
+  const signedIn = await authenticate(false, "САША", "guest-password");
+  assert.deepEqual(friendshipLists(currentUser(signedIn.token)).friends, [host.username]);
+
+  const create = () => roomCommand({ action: "invite", character: "mira" }, "", host.username, guest.username);
+  const room = create();
+  assert.equal(create().token, room.token);
+  const [invitation] = socialRooms(guest.username).invitations;
+  assert.equal(invitation.from, host.username);
+  assert.deepEqual(socialRooms("другой").invitations, []);
+  const enter = { action: "acceptInvite", ...invitation, character: "sasha" };
+  assert.throws(() => roomCommand(enter, "", "другой"), /доступа/);
+  assert.throws(() => roomCommand({ ...enter, action: "join", name: "Guest" }, ""), /приглашению/);
+  assert.throws(() => roomCommand({ ...enter, matchId: "old" }, "", guest.username), /не действует/);
+  const joined = roomCommand(enter, "", guest.username);
+  assert.equal(joined.view.started, true);
+  assert.equal(joined.view.partner.name, host.username);
+  assert.equal(roomCommand(enter, "", guest.username).token, joined.token);
+  assert.deepEqual(socialRooms(guest.username).invitations, []);
+  assert.throws(() => roomCommand({ action: "sync", code: invitation.code }, joined.token, "другой"), /доступа/);
+  roomCommand({ action: "leave", code: invitation.code }, room.token, host.username);
+  assert.equal(socialRooms(guest.username).activeRoom, undefined);
+});

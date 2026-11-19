@@ -1,9 +1,10 @@
-﻿"use client";
+"use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { characters, useDemo } from "@/lib/demo-store";
 import { Avatar, Icon, type IconName } from "./ui";
+import { useAccount } from "./AccountProvider";
 import FriendsPanel from "./FriendsPanel";
 
 const navigation: { href: string; label: string; icon: IconName }[] = [
@@ -12,6 +13,8 @@ const navigation: { href: string; label: string; icon: IconName }[] = [
   { href: "/profile", label: "Профиль", icon: "user" },
 ];
 export default function AppShell({ children }: { children: ReactNode }) {
+  const { account } = useAccount();
+  const unread = (account?.invitations.length ?? 0) + (account?.incoming.length ?? 0);
   const pathname = usePathname();
   const demo = useDemo();
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -56,7 +59,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
           </nav>
           <div className="header-actions">
             <details className="friends-menu" key={pathname}>
-              <summary aria-label="Игра с другом">
+              <summary aria-label={unread ? `Игра с другом, новых запросов: ${unread}` : "Игра с другом"}>
+                {unread > 0 && <i aria-hidden="true" />}
                 <Icon name="people" className="h-5 w-5" />
               </summary>
               <div className="friends-dropdown">
