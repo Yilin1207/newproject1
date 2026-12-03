@@ -2,10 +2,11 @@
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { useFrame } from "@react-three/fiber";
-import { BufferGeometry, CanvasTexture, CatmullRomCurve3, Color, DoubleSide, Float32BufferAttribute, Group, InstancedMesh, Object3D, RepeatWrapping, ShaderMaterial, SRGBColorSpace, Vector3 } from "three";
+import { BufferGeometry, CanvasTexture, CatmullRomCurve3, Color, DoubleSide, Float32BufferAttribute, Group, InstancedMesh, Object3D, RepeatWrapping, ShaderMaterial, SRGBColorSpace, UniformsLib, UniformsUtils, Vector3 } from "three";
 import { batchStaticMeshes } from "./static-batch";
+import Nature from "./Nature";
 
-export type WorldProps = { power: "shelter" | "shop" | null; bridge: boolean; storm: number; reducedMotion: boolean };
+export type WorldProps = { power: "shelter" | "shop" | null; bridge: boolean; storm: number; reducedMotion: boolean; quality: "high" | "low" };
 type V3 = [number, number, number];
 const SHELTER_CABLE: V3[] = [[-15, 3.7, 8], [-18, 3.1, 0], [-16.3, 5.8, -6.4]];
 const SHOP_CABLE: V3[] = [[-15, 3.7, 8], [-2, 4, 8], [16.3, 5.8, -6.4]];
@@ -39,8 +40,8 @@ function usePavingTexture() {
     const canvas = document.createElement("canvas"); canvas.width = canvas.height = 512;
     const ctx = canvas.getContext("2d")!;
     const random = makeRng(18);
-    ctx.fillStyle = "#929d84"; ctx.fillRect(0, 0, 512, 512);
-    const shades = ["#ceccba", "#d6cfb9", "#c6c8b3", "#cbc7af", "#d0d1bd", "#c9cbb5"];
+    ctx.fillStyle = "#93a47f"; ctx.fillRect(0, 0, 512, 512);
+    const shades = ["#e6d8bd", "#ecdcbf", "#dccfb5", "#e8d1b2", "#f1e3c9", "#dacaad", "#e2c9a8"];
     for (let row = -1; row < 9; row++) for (let col = -1; col < 9; col++) {
       const x = col * 64 + (row % 2) * 32; const y = row * 64;
       ctx.fillStyle = shades[Math.floor(random() * shades.length)];
@@ -61,22 +62,7 @@ function Paving({ at, width, depth, map, circle = false }: { at: V3; width: numb
     const texture = map.clone(); texture.repeat.set(width / 4, depth / 4); texture.needsUpdate = true; return texture;
   }, [map, width, depth]);
   useEffect(() => () => paving.dispose(), [paving]);
-  return <mesh rotation={[-Math.PI / 2, 0, 0]} position={at} receiveShadow>{circle ? <circleGeometry args={[width / 2, 64]} /> : <planeGeometry args={[width, depth]} />}<meshStandardMaterial map={paving} color="#f0ead9" roughness={0.95} /></mesh>;
-}
-
-function useMeadowTexture() {
-  const map = useMemo(() => {
-    const canvas = document.createElement("canvas"); canvas.width = canvas.height = 512;
-    const ctx = canvas.getContext("2d")!; const random = makeRng(47);
-    ctx.fillStyle = "#9ca97d"; ctx.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 16000; i++) {
-      ctx.fillStyle = ["rgba(101,124,75,.18)", "rgba(175,182,130,.22)", "rgba(116,140,89,.21)", "rgba(196,190,138,.13)"][i % 4];
-      ctx.fillRect(random() * 512, random() * 512, 1 + random() * 3, 3 + random() * 7);
-    }
-    const texture = new CanvasTexture(canvas); texture.colorSpace = SRGBColorSpace; texture.wrapS = texture.wrapT = RepeatWrapping; texture.repeat.set(46, 46); texture.anisotropy = 4; return texture;
-  }, []);
-  useEffect(() => () => map.dispose(), [map]);
-  return map;
+  return <mesh rotation={[-Math.PI / 2, 0, 0]} position={at} receiveShadow>{circle ? <circleGeometry args={[width / 2, 64]} /> : <planeGeometry args={[width, depth]} />}<meshStandardMaterial map={paving} roughness={0.92} /></mesh>;
 }
 
 function Sign({ text, sub, at, width = 3.2 }: { text: string; sub?: string; at: V3; width?: number }) {
@@ -96,12 +82,12 @@ function Sign({ text, sub, at, width = 3.2 }: { text: string; sub?: string; at: 
 
 function Window({ x, y, z, lit, shutters = true }: { x: number; y: number; z: number; lit: boolean; shutters?: boolean }) {
   return <group position={[x, y, z]}>
-    <Box at={[0, 0, 0]} size={[1.18, 1.55, 0.14]} color="#ded3ad" />
-    <Box at={[0, 0, 0.09]} size={[0.97, 1.31, 0.035]} color={lit ? "#edd38e" : "#53706e"} emissive={lit ? "#f3c26b" : undefined} shadow={false} />
-    <Box at={[0, 0, 0.13]} size={[0.055, 1.4, 0.055]} color="#d5c397" />
-    <Box at={[0, 0.1, 0.13]} size={[1.06, 0.055, 0.055]} color="#d5c397" />
-    <Box at={[0, -0.83, 0.06]} size={[1.39, 0.12, 0.35]} color="#c3b48f" />
-    {shutters && [-1, 1].map((s) => <group key={s} position={[s * 0.84, 0, 0.03]} rotation={[0, s * -0.22, 0]}><Box at={[0, 0, 0]} size={[0.48, 1.48, 0.1]} color="#668776" />{[-0.52, -0.26, 0, 0.26, 0.52].map((h) => <Box key={h} at={[0, h, 0.06]} size={[0.39, 0.035, 0.04]} color="#8fa18a" shadow={false} />)}</group>)}
+    <Box at={[0, 0, 0]} size={[1.18, 1.55, 0.14]} color="#f6eedc" />
+    <Box at={[0, 0, 0.09]} size={[0.97, 1.31, 0.035]} color={lit ? "#ffe2a0" : "#6fa3ad"} emissive={lit ? "#f3c26b" : undefined} shadow={false} />
+    <Box at={[0, 0, 0.13]} size={[0.055, 1.4, 0.055]} color="#f2e6cc" />
+    <Box at={[0, 0.1, 0.13]} size={[1.06, 0.055, 0.055]} color="#f2e6cc" />
+    <Box at={[0, -0.83, 0.06]} size={[1.39, 0.12, 0.35]} color="#e6d6b4" />
+    {shutters && [-1, 1].map((s) => <group key={s} position={[s * 0.84, 0, 0.03]} rotation={[0, s * -0.22, 0]}><Box at={[0, 0, 0]} size={[0.48, 1.48, 0.1]} color="#3f9a86" />{[-0.52, -0.26, 0, 0.26, 0.52].map((h) => <Box key={h} at={[0, h, 0.06]} size={[0.39, 0.035, 0.04]} color="#79c7b2" shadow={false} />)}</group>)}
   </group>;
 }
 
@@ -116,37 +102,37 @@ function Roof({ height = 2.35, width = 9.7, depth = 8.6, color = "#9c6650" }: { 
     {[-1, 1].map((s) => <group key={s}><Box at={[s * width / 4, height / 2, 0]} size={[slope, 0.17, depth]} rotation={[0, 0, s * -angle]} color={color} />
       {Array.from({ length: 8 }, (_, row) => {
         const x = s * (row + 0.5) / 8 * width / 2; const y = height * (1 - (row + 0.5) / 8) + 0.08;
-        return <Box key={row} at={[x, y, 0]} size={[slope / 8 + 0.025, 0.07, depth + 0.06]} rotation={[0, 0, s * -angle]} color={row % 3 === 0 ? "#a86f54" : row % 3 === 1 ? color : "#a37459"} shadow={false} />;
+        return <Box key={row} at={[x, y, 0]} size={[slope / 8 + 0.025, 0.07, depth + 0.06]} rotation={[0, 0, s * -angle]} color={row % 3 === 0 ? "#d9784e" : row % 3 === 1 ? color : "#bd5d3e"} shadow={false} />;
       })}
       <Box at={[s * width / 2, 0, 0]} size={[0.14, 0.2, depth + 0.13]} color="#73533e" />
     </group>)}
-    <Cylinder at={[0, height + 0.08, 0]} args={[0.13, 0.13, depth + 0.12, 8]} rotation={[Math.PI / 2, 0, 0]} color="#be8b63" />
-    {[-1, 1].map((s) => <mesh key={s} geometry={gable} position={[0, 0, s * (depth / 2 - 0.08)]}><meshStandardMaterial color="#d6c092" side={DoubleSide} roughness={0.9} /></mesh>)}
-    <Box at={[-width * 0.26, height * 0.8, -depth * 0.23]} size={[0.78, 2, 0.83]} color="#998f78" />
-    <Box at={[-width * 0.26, height * 0.8 + 1, -depth * 0.23]} size={[0.97, 0.15, 1]} color="#6b7567" />
+    <Cylinder at={[0, height + 0.08, 0]} args={[0.13, 0.13, depth + 0.12, 8]} rotation={[Math.PI / 2, 0, 0]} color="#e08d5f" />
+    {[-1, 1].map((s) => <mesh key={s} geometry={gable} position={[0, 0, s * (depth / 2 - 0.08)]}><meshStandardMaterial color="#f3e0b8" side={DoubleSide} roughness={0.9} /></mesh>)}
+    <Box at={[-width * 0.26, height * 0.8, -depth * 0.23]} size={[0.78, 2, 0.83]} color="#b99a80" />
+    <Box at={[-width * 0.26, height * 0.8 + 1, -depth * 0.23]} size={[0.97, 0.15, 1]} color="#7d6656" />
   </group>;
 }
 
 function Building({ at, shop = false, lit = false }: { at: V3; shop?: boolean; lit?: boolean }) {
-  const wall = shop ? "#e3cba3" : "#e4dec3";
+  const wall = shop ? "#f8d9ad" : "#f5ead0";
   return <group position={at}><StaticBatch version={String(lit)}>
-    <Box at={[0, 0.35, 0]} size={[9.1, 0.7, 7.2]} color="#8a927e" />
+    <Box at={[0, 0.35, 0]} size={[9.1, 0.7, 7.2]} color="#b0a693" />
     <Box at={[0, 3.05, 0]} size={[8.8, 5.4, 7]} color={wall} />
-    <Box at={[0, 5.74, 0]} size={[9.05, 0.22, 7.24]} color="#88765b" />
+    <Box at={[0, 5.74, 0]} size={[9.05, 0.22, 7.24]} color="#a27a55" />
     <Box at={[0, 2.9, 3.57]} size={[8.85, 0.14, 0.15]} color="#b5a37d" />
-    {[-4.26, 4.26].map((x) => <group key={x}><Box at={[x, 3.05, 3.53]} size={[0.2, 5.35, 0.19]} color="#a89870" />{[0.8, 1.5, 2.2, 3.6, 4.3, 5].map((y) => <Box key={y} at={[x, y, 3.61]} size={[0.36, 0.26, 0.17]} color="#bcb08c" shadow={false} />)}</group>)}
-    <group position={[0, 5.83, 0]}><Roof color={shop ? "#99734f" : "#a86d52"} /></group>
+    {[-4.26, 4.26].map((x) => <group key={x}><Box at={[x, 3.05, 3.53]} size={[0.2, 5.35, 0.19]} color="#d1bb90" />{[0.8, 1.5, 2.2, 3.6, 4.3, 5].map((y) => <Box key={y} at={[x, y, 3.61]} size={[0.36, 0.26, 0.17]} color="#bcb08c" shadow={false} />)}</group>)}
+    <group position={[0, 5.83, 0]}><Roof color={shop ? "#c8613d" : "#d3704a"} /></group>
     {[-2.7, 2.7].map((x) => <group key={x}><Window x={x} y={1.7} z={3.58} lit={lit} /><Window x={x} y={4.35} z={3.58} lit={lit} /></group>)}
     <Window x={0} y={4.35} z={3.58} lit={lit} shutters={false} />
-    <Box at={[0, 1.3, 3.58]} size={[1.57, 2.5, 0.18]} color="#42665a" />
-    {[-0.43, 0, 0.43].map((x) => <Box key={x} at={[x, 1.26, 3.685]} size={[0.022, 2.31, 0.016]} color="#73907b" shadow={false} />)}
-    <Box at={[0, 1.88, 3.7]} size={[1.23, 0.65, 0.025]} color={lit ? "#e6c27a" : "#647f79"} emissive={lit ? "#edbc60" : undefined} />
+    <Box at={[0, 1.3, 3.58]} size={[1.57, 2.5, 0.18]} color="#3c8a74" />
+    {[-0.43, 0, 0.43].map((x) => <Box key={x} at={[x, 1.26, 3.685]} size={[0.022, 2.31, 0.016]} color="#6dbaa0" shadow={false} />)}
+    <Box at={[0, 1.88, 3.7]} size={[1.23, 0.65, 0.025]} color={lit ? "#ffd98c" : "#79a9ac"} emissive={lit ? "#edbc60" : undefined} />
     <Cylinder at={[0.5, 1.15, 3.75]} args={[0.055, 0.055, 0.1, 8]} rotation={[Math.PI / 2, 0, 0]} color="#c0a56c" />
     <Box at={[0, 0.14, 4.02]} size={[2.2, 0.28, 0.9]} color="#b0ad93" />
     <Box at={[0, 0.055, 4.55]} size={[2.6, 0.11, 0.5]} color="#a8aa90" />
     <Sign text={shop ? "ЛАВКА СОСЕДА" : "ОБЩИЙ ДОМ"} sub={shop ? "свежий хлеб · добрые встречи" : "свет остаётся, когда мы вместе"} at={[0, 6.15, 4.35]} width={4.6} />
-    <Box at={[0, 2.84, 4.05]} size={[3.3, 0.17, 1.65]} rotation={[-0.1, 0, 0]} color={shop ? "#b6b38b" : "#788f77"} />
-    {shop && Array.from({ length: 8 }, (_, i) => <Box key={i} at={[-1.44 + i * 0.41, 2.85, 4.05]} size={[0.2, 0.035, 1.67]} rotation={[-0.1, 0, 0]} color="#e1d9b3" shadow={false} />)}
+    <Box at={[0, 2.84, 4.05]} size={[3.3, 0.17, 1.65]} rotation={[-0.1, 0, 0]} color={shop ? "#e7735c" : "#4f9f8b"} />
+    {shop && Array.from({ length: 8 }, (_, i) => <Box key={i} at={[-1.44 + i * 0.41, 2.85, 4.05]} size={[0.2, 0.035, 1.67]} rotation={[-0.1, 0, 0]} color="#fff3df" shadow={false} />)}
     {[-1.45, 1.45].map((x) => <Cylinder key={x} at={[x, 1.43, 4.65]} args={[0.055, 0.055, 2.85, 8]} color="#7e7559" />)}
     {[-2.6, 2.6].map((x) => <FlowerBox key={x} at={[x, 0.15, 3.95]} />)}
     <group position={[-4.49, 3.5, 0]} rotation={[0, -Math.PI / 2, 0]}><Window x={0} y={0} z={0} lit={lit} /></group>
@@ -158,70 +144,8 @@ function Building({ at, shop = false, lit = false }: { at: V3; shop?: boolean; l
 }
 
 function FlowerBox({ at }: { at: V3 }) {
-  return <group position={at}><Box at={[0, 0.25, 0]} size={[1.3, 0.5, 0.6]} color="#8d7455" /><Box at={[0, 0.5, 0]} size={[1.4, 0.12, 0.68]} color="#ac8d62" />{[-0.48, -0.24, 0, 0.24, 0.48].map((x, i) => <group key={x}><Cylinder at={[x, 0.8, 0]} args={[0.018, 0.025, 0.6, 5]} color="#668148" /><mesh position={[x, 1 + (i % 2) * 0.1, 0]}><sphereGeometry args={[0.12, 6, 5]} /><meshStandardMaterial color={i % 2 ? "#eac46d" : "#be806e"} /></mesh><mesh position={[x + 0.08, 0.77, 0]} rotation={[0, 0, -0.65]} scale={[1, 0.45, 0.7]}><sphereGeometry args={[0.15, 6, 5]} /><meshStandardMaterial color="#7d9658" /></mesh></group>)}</group>;
+  return <group position={at}><Box at={[0, 0.25, 0]} size={[1.3, 0.5, 0.6]} color="#9b6a45" /><Box at={[0, 0.5, 0]} size={[1.4, 0.12, 0.68]} color="#c39363" />{[-0.48, -0.24, 0, 0.24, 0.48].map((x, i) => <group key={x}><Cylinder at={[x, 0.8, 0]} args={[0.018, 0.025, 0.6, 5]} color="#4f9a3c" /><mesh position={[x, 1 + (i % 2) * 0.1, 0]}><sphereGeometry args={[0.12, 6, 5]} /><meshStandardMaterial color={["#ff6f91", "#ffd23f", "#ff9f43", "#c77dff", "#ff4d6d"][i]} /></mesh><mesh position={[x + 0.08, 0.77, 0]} rotation={[0, 0, -0.65]} scale={[1, 0.45, 0.7]}><sphereGeometry args={[0.15, 6, 5]} /><meshStandardMaterial color="#5fae4a" /></mesh></group>)}</group>;
 }
-
-function Tree({ at, scale = 1, gold = false, seed = 1, wind = true }: { at: V3; scale?: number; gold?: boolean; seed?: number; wind?: boolean }) {
-  const crown = useRef<Group>(null);
-  useFrame(({ clock }) => { if (crown.current && wind) { crown.current.rotation.z = Math.sin(clock.elapsedTime * 0.65 + seed) * 0.018; crown.current.rotation.x = Math.sin(clock.elapsedTime * 0.47 + seed) * 0.012; } });
-  const colors = gold ? ["#c6a256", "#d2b367", "#b49349", "#d3b869", "#b6a365"] : ["#7c9566", "#a4ae6d", "#6f8962", "#99a56a", "#7e9b70"];
-  return <group position={at} scale={scale}>
-    <StaticBatch>
-    <Cylinder at={[0, 1.8, 0]} args={[0.2, 0.4, 3.6, 9]} color="#7c6a4e" />
-    <Cylinder at={[-0.5, 2.8, 0]} args={[0.09, 0.2, 1.8, 7]} rotation={[0, 0, 0.55]} color="#857251" />
-    <Cylinder at={[0.5, 3.15, -0.2]} args={[0.08, 0.18, 2, 7]} rotation={[0, -0.2, -0.5]} color="#857251" />
-    {[-0.45, 0.1, 0.6].map((x, i) => <mesh key={i} position={[x, 0.18, (i - 1) * 0.45]} scale={[0.7, 0.35, 0.5]} castShadow><icosahedronGeometry args={[0.6, 0]} /><meshStandardMaterial color="#8e9678" /></mesh>)}
-    </StaticBatch>
-    <group ref={crown} position={[0, 3.3, 0]}>
-      <StaticBatch>
-      {[[0, 1.5, 0, 1.85], [-1.1, 0.5, 0.1, 1.45], [1.1, 0.7, 0.1, 1.55], [0, 0.7, -1, 1.5], [-0.3, 0.3, 0.9, 1.4], [0.2, 2, -0.25, 1.25]].map(([x, y, z, r], i) => <mesh key={i} position={[x, y, z]} scale={[1, 0.83, 0.9]} rotation={[i * 0.2, seed + i, 0]} castShadow receiveShadow><icosahedronGeometry args={[r, 1]} /><meshStandardMaterial color={colors[i % colors.length]} roughness={1} /></mesh>)}
-      </StaticBatch>
-    </group>
-  </group>;
-}
-
-const Vegetation = memo(function Vegetation({ reducedMotion }: { reducedMotion: boolean }) {
-  const grass = useRef<InstancedMesh>(null);
-  const flowers = useRef<InstancedMesh>(null);
-  const blade = useMemo(() => {
-    const vertices: number[] = [];
-    for (let n = 0; n < 3; n++) {
-      const angle = n * Math.PI / 3, c = Math.cos(angle), s = Math.sin(angle);
-      const points = [[-0.25, -0.5, 0], [0.25, -0.5, 0], [0.16, 0.1, 0.08], [-0.25, -0.5, 0], [0.16, 0.1, 0.08], [-0.13, 0.13, 0.08], [-0.13, 0.13, 0.08], [0.16, 0.1, 0.08], [0.24, 0.5, 0.15]];
-      points.forEach(([x, y, z]) => vertices.push(x * c - z * s, y, x * s + z * c));
-    }
-    const geometry = new BufferGeometry(); geometry.setAttribute("position", new Float32BufferAttribute(vertices, 3)); geometry.computeVertexNormals(); return geometry;
-  }, []);
-  useEffect(() => () => blade.dispose(), [blade]);
-  const matrices = useMemo(() => {
-    const random = makeRng(578);
-    const dummy = new Object3D();
-    const blades = []; const blooms = [];
-    for (let i = 0; i < 16000; i++) {
-      const x = random() * 85 - 42.5, z = random() * 70 - 31;
-      if (z > 11.1 && z < 16.9) continue;
-      if (Math.abs(z) < 2.2 || Math.abs(x) < 2.2 || Math.abs(x - 16) < 2.8 && z > 3) continue;
-      if (Math.abs(x + 12) < 6 && z < -3.2 && z > -15 || Math.abs(x - 12) < 6 && z < -3.2 && z > -15) continue;
-      if (Math.hypot(x, z) < 7) continue;
-      const h = 0.2 + random() * 0.45;
-      dummy.position.set(x, h / 2, z); dummy.rotation.set(0, random() * Math.PI, (random() - 0.5) * 0.3); dummy.scale.set(0.12 + random() * 0.1, h, 0.12 + random() * 0.1); dummy.updateMatrix(); blades.push(dummy.matrix.clone());
-      if (i % 28 === 0) { dummy.position.y = h; dummy.scale.setScalar(0.055 + random() * 0.03); dummy.updateMatrix(); blooms.push(dummy.matrix.clone()); }
-    }
-    return { blades, blooms };
-  }, []);
-  useEffect(() => {
-    const palette = ["#a1ae77", "#859b65", "#b3b781", "#789064", "#adb77b"];
-    if (grass.current) { matrices.blades.forEach((m, i) => { grass.current!.setMatrixAt(i, m); grass.current!.setColorAt(i, new Color(palette[i % 5])); }); grass.current.instanceMatrix.needsUpdate = true; if (grass.current.instanceColor) grass.current.instanceColor.needsUpdate = true; }
-    if (flowers.current) { matrices.blooms.forEach((m, i) => { flowers.current!.setMatrixAt(i, m); flowers.current!.setColorAt(i, new Color(i % 3 ? "#e9d399" : "#cda476")); }); flowers.current.instanceMatrix.needsUpdate = true; if (flowers.current.instanceColor) flowers.current.instanceColor.needsUpdate = true; }
-  }, [matrices]);
-  return <group>
-    <instancedMesh ref={grass} args={[blade, undefined, matrices.blades.length]} receiveShadow><meshStandardMaterial roughness={1} side={DoubleSide} /></instancedMesh>
-    <instancedMesh ref={flowers} args={[undefined, undefined, matrices.blooms.length]}><icosahedronGeometry args={[1, 0]} /><meshStandardMaterial roughness={0.8} /></instancedMesh>
-    {[
-      [-24, -7, 1.2, 1], [-24, 3, 1, 1], [-6, -18, 1.4, 0], [5, -20, 1.2, 1], [23, -14, 1.4, 1], [25, -2, 1.15, 0], [24, 7, 1.2, 1], [6, 8, 0.9, 1], [-5, 8, 1.1, 1], [-26, 9, 1, 0], [-23, 22, 1.4, 1], [-10, 23, 1.25, 1], [4, 24, 1.4, 0], [25, 25, 1.6, 1], [-32, -18, 1.8, 1], [34, -22, 1.8, 0], [0, -32, 1.6, 1], [-18, -30, 1.8, 1], [17, -31, 1.7, 0], [-38, 1, 1.8, 0], [37, 1, 1.8, 1], [-34, 32, 1.8, 0], [37, 31, 1.9, 1],
-    ].map(([x, z, scale, gold], i) => <Tree key={i} at={[x, 0, z]} scale={scale} gold={!!gold} seed={i * 3.4} wind={!reducedMotion} />)}
-  </group>;
-});
 
 function Lamp({ at, on = true }: { at: V3; on?: boolean }) {
   return <group position={at}><StaticBatch version={String(on)}>
@@ -241,10 +165,48 @@ function Bench({ at, rotation = 0 }: { at: V3; rotation?: number }) {
 
 function Water({ storm, reducedMotion }: { storm: number; reducedMotion: boolean }) {
   const material = useRef<ShaderMaterial>(null);
-  const uniforms = useMemo(() => ({ uTime: { value: 0 }, uStorm: { value: 0 }, uColor: { value: new Color("#58918b") } }), []);
+  const uniforms = useMemo(() => UniformsUtils.merge([UniformsLib.fog, { uTime: { value: 0 }, uStorm: { value: 0 } }]), []);
   useFrame(({ clock }) => { if (material.current) { material.current.uniforms.uTime.value = reducedMotion ? 0 : clock.elapsedTime; material.current.uniforms.uStorm.value = storm; } });
-  return <mesh position={[0, -0.16, 14]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow><planeGeometry args={[220, 5, 1, 1]} /><shaderMaterial ref={material} uniforms={uniforms} transparent vertexShader={`varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`} fragmentShader={`varying vec2 vUv; uniform float uTime; uniform float uStorm; uniform vec3 uColor; void main(){ float wave=sin(vUv.x*280.+vUv.y*16.+uTime*1.7)*sin(vUv.y*80.-uTime*.7); float foam=smoothstep(.88,1.,sin(vUv.x*145.+sin(vUv.y*19.+uTime)*3.-uTime*2.))*0.16; vec3 col=mix(uColor,vec3(.17,.32,.33),uStorm*.65)+wave*.025+foam; gl_FragColor=vec4(col, .96); }`} /></mesh>;
+  return <mesh position={[0, -0.16, 14]} rotation={[-Math.PI / 2, 0, 0]}><planeGeometry args={[300, 5, 1, 1]} /><shaderMaterial ref={material} uniforms={uniforms} fog transparent vertexShader={WATER_VERTEX} fragmentShader={WATER_FRAGMENT} /></mesh>;
 }
+
+const WATER_VERTEX = /* glsl */`
+  #include <fog_pars_vertex>
+  varying vec2 vUv; varying vec3 vWorld;
+  void main() {
+    vUv = uv;
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    vWorld = world.xyz;
+    vec4 mvPosition = viewMatrix * world;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <fog_vertex>
+  }`;
+
+/** Clear turquoise canal: deeper in the middle, sky reflections at grazing angles, sun glints and bank foam. */
+const WATER_FRAGMENT = /* glsl */`
+  #include <common>
+  #include <fog_pars_fragment>
+  varying vec2 vUv; varying vec3 vWorld;
+  uniform float uTime; uniform float uStorm;
+  void main() {
+    vec2 p = vWorld.xz;
+    float across = vUv.y;
+    float depth = smoothstep(0.0, 0.32, across) * smoothstep(1.0, 0.68, across);
+    vec3 col = mix(vec3(0.42, 0.80, 0.74), vec3(0.09, 0.47, 0.55), depth);
+    float ripple = sin(p.x * 1.3 + uTime * 1.2 + sin(p.y * 2.1 + uTime * 0.7) * 1.5) * 0.6 + sin(p.x * 2.9 - p.y * 3.7 - uTime * 1.8) * 0.4;
+    vec3 viewDir = normalize(cameraPosition - vWorld);
+    float fresnel = pow(1.0 - clamp(viewDir.y + ripple * 0.04, 0.0, 1.0), 3.0);
+    col = mix(col, vec3(0.78, 0.90, 0.96), fresnel * 0.6) + ripple * 0.03;
+    float glint = pow(max(0.0, sin(p.x * 4.1 + uTime * 2.3) * sin(p.y * 5.3 - uTime * 1.7)), 16.0);
+    col += glint * 0.55 * (1.0 - uStorm);
+    float foam = (1.0 - smoothstep(0.0, 0.08, across)) + (1.0 - smoothstep(0.0, 0.08, 1.0 - across));
+    col = mix(col, vec3(0.94, 0.98, 0.96), foam * (0.3 + 0.2 * sin(p.x * 3.0 + uTime * 2.0)));
+    col = mix(col, vec3(0.17, 0.27, 0.31), uStorm * 0.62);
+    gl_FragColor = vec4(pow(col, vec3(2.2)), 0.93);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    #include <fog_fragment>
+  }`;
 
 function Bridge({ repaired, storm }: { repaired: boolean; storm: number }) {
   return <group position={[16, 0, 14]}>
@@ -274,7 +236,7 @@ function AutumnLeaves({ reducedMotion, storm }: { reducedMotion: boolean; storm:
   }, []);
   useEffect(() => {
     if (!mesh.current) return;
-    seeds.forEach((seed, i) => mesh.current!.setColorAt(i, new Color(i % 3 ? "#d4b776" : "#b99a58")));
+    seeds.forEach((seed, i) => mesh.current!.setColorAt(i, new Color(["#f2a03d", "#e8642c", "#f6c945", "#d9452e", "#9ccc55"][i % 5])));
     if (mesh.current.instanceColor) mesh.current.instanceColor.needsUpdate = true;
   }, [seeds]);
   useFrame(({ clock }) => {
@@ -289,7 +251,7 @@ function AutumnLeaves({ reducedMotion, storm }: { reducedMotion: boolean; storm:
     });
     mesh.current.instanceMatrix.needsUpdate = true;
   });
-  return <instancedMesh ref={mesh} args={[undefined, undefined, seeds.length]}><octahedronGeometry args={[1, 0]} /><meshStandardMaterial roughness={0.9} emissive="#8e6c2c" emissiveIntensity={0.1} /></instancedMesh>;
+  return <instancedMesh ref={mesh} args={[undefined, undefined, seeds.length]}><octahedronGeometry args={[1, 0]} /><meshStandardMaterial roughness={0.9} emissive="#8e5a2c" emissiveIntensity={0.08} /></instancedMesh>;
 }
 
 function Generator() {
@@ -316,17 +278,15 @@ function Cable({ points, powered }: { points: V3[]; powered: boolean }) {
 }
 
 function DistantHouse({ at, scale = 1, rotation = 0 }: { at: V3; scale?: number; rotation?: number }) {
-  return <group position={at} scale={scale} rotation={[0, rotation, 0]}><StaticBatch><Box at={[0, 2, 0]} size={[6, 4, 5]} color="#b7b899" /><group position={[0, 4, 0]}><Roof width={6.9} depth={6} height={1.7} color="#8b7b5d" /></group><Window x={-1.5} y={2} z={2.55} lit /><Window x={1.5} y={2} z={2.55} lit /><Box at={[0, 0.9, 2.56]} size={[1, 1.8, 0.1]} color="#5d7a69" /></StaticBatch></group>;
+  return <group position={at} scale={scale} rotation={[0, rotation, 0]}><StaticBatch><Box at={[0, 2, 0]} size={[6, 4, 5]} color="#f3e3c4" /><group position={[0, 4, 0]}><Roof width={6.9} depth={6} height={1.7} color="#c9674a" /></group><Window x={-1.5} y={2} z={2.55} lit /><Window x={1.5} y={2} z={2.55} lit /><Box at={[0, 0.9, 2.56]} size={[1, 1.8, 0.1]} color="#5d7a69" /></StaticBatch></group>;
 }
 
-const World = memo(function World({ power, bridge, storm, reducedMotion }: WorldProps) {
+const World = memo(function World({ power, bridge, storm, reducedMotion, quality }: WorldProps) {
   const paving = usePavingTexture();
-  const meadow = useMeadowTexture();
   return <group>
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.045, -49]} receiveShadow><planeGeometry args={[220, 121]} /><meshStandardMaterial map={meadow} roughness={1} /></mesh>
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.045, 72]} receiveShadow><planeGeometry args={[220, 111]} /><meshStandardMaterial map={meadow} roughness={1} /></mesh>
+    <Nature storm={storm} reducedMotion={reducedMotion} quality={quality} />
     <Paving at={[0, 0.002, 0]} width={14.2} depth={14.2} map={paving} circle />
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, 0]} receiveShadow><ringGeometry args={[6.7, 7.12, 64]} /><meshStandardMaterial color="#aaa98a" roughness={0.9} /></mesh>
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, 0]} receiveShadow><ringGeometry args={[6.7, 7.12, 64]} /><meshStandardMaterial color="#cdb497" roughness={0.9} /></mesh>
     {[[0, 0, 56, 3.6], [0, -19, 3.7, 26], [0, 7, 3.7, 9], [-12, -4, 4, 8], [12, -4, 4, 8], [-15, 4.4, 5, 3], [16, 7, 4.7, 8], [16, 23, 4.7, 12]].map(([x, z, w, d], i) => <Paving key={i} at={[x, 0.006, z]} width={w} depth={d} map={paving} />)}
     <Building at={[-12, 0, -10]} lit={power === "shelter" || storm < 0.15} />
     <Building at={[12, 0, -10]} shop lit={power === "shop" || storm < 0.15} />
@@ -335,12 +295,11 @@ const World = memo(function World({ power, bridge, storm, reducedMotion }: World
     <Water storm={storm} reducedMotion={reducedMotion} />
     {[-1, 1].map((side) => <group key={side}>
       <StaticBatch>
-      <Box at={[0, -0.19, 14 + side * 2.66]} size={[110, 0.6, 0.4]} color="#84937e" />
-      <Box at={[0, 0.1, 14 + side * 2.9]} size={[110, 0.2, 0.7]} color="#a5a992" />
+      <Box at={[0, -0.19, 14 + side * 2.66]} size={[110, 0.6, 0.4]} color="#a2a69b" />
+      <Box at={[0, 0.1, 14 + side * 2.9]} size={[110, 0.2, 0.7]} color="#d6cbb2" />
       {Array.from({ length: 16 }, (_, i) => i < 11 || i > 12 ? <group key={i} position={[-28 + i * 3.6, 0, 14 + side * 3.15]}><Cylinder at={[0, 0.54, 0]} args={[0.075, 0.095, 1, 7]} color="#788b78" /><Box at={[1.8, 0.91, 0]} size={[3.6, 0.065, 0.06]} color="#96a18a" /></group> : null)}
       </StaticBatch>
     </group>)}
-    <Vegetation reducedMotion={reducedMotion} />
     <AutumnLeaves storm={storm} reducedMotion={reducedMotion} />
     {[[-6.9, 3.4], [6.9, -3.4], [-19, -3], [19, -3], [-21, 9], [12.3, 10], [19.7, 18], [-8, 19]].map(([x, z], i) => <Lamp key={i} at={[x, 0, z]} on={storm < 0.4 || (power === "shelter" && i % 2 === 0) || (power === "shop" && i % 2 === 1)} />)}
     <Bench at={[-5.2, 0, -3.4]} rotation={0.6} /><Bench at={[5.1, 0, 3.6]} rotation={-2.5} /><Bench at={[-9, 0, 9]} rotation={Math.PI} />
@@ -349,7 +308,7 @@ const World = memo(function World({ power, bridge, storm, reducedMotion }: World
       <Cylinder at={[0, 0.17, 0]} args={[1.5, 1.65, 0.34, 20]} color="#aaa98b" />
       <Cylinder at={[0, 0.48, 0]} args={[1.24, 1.32, 0.32, 20]} color="#bdba98" />
       <Cylinder at={[0, 0.66, 0]} args={[1.35, 1.35, 0.1, 20]} color="#d0c6a1" />
-      <Cylinder at={[0, 0.69, 0]} args={[1.17, 1.17, 0.025, 28]} color="#6c9990" />
+      <Cylinder at={[0, 0.69, 0]} args={[1.17, 1.17, 0.025, 28]} color="#4fb4c4" />
       <Cylinder at={[0, 1.16, 0]} args={[0.23, 0.36, 0.94, 12]} color="#b2ac87" />
       <Cylinder at={[0, 1.68, 0]} args={[0.73, 0.36, 0.22, 16]} color="#c6bd95" />
       <Cylinder at={[0, 1.82, 0]} args={[0.17, 0.22, 0.2, 10]} color="#baa978" />
@@ -363,7 +322,6 @@ const World = memo(function World({ power, bridge, storm, reducedMotion }: World
     <Cable points={SHELTER_CABLE} powered={power === "shelter"} />
     <Cable points={SHOP_CABLE} powered={power === "shop"} />
     <DistantHouse at={[-12, 0, -26]} scale={0.95} rotation={0.15} /><DistantHouse at={[14, 0, -28]} scale={1.1} rotation={-0.2} /><DistantHouse at={[-29, 0, -16]} scale={1} rotation={0.6} /><DistantHouse at={[30, 0, -14]} scale={1} rotation={-0.7} />
-    {Array.from({ length: 16 }, (_, i) => { const a = i / 16 * Math.PI * 2; return <mesh key={i} position={[Math.sin(a) * (59 + i % 3 * 7), -4, Math.cos(a) * 62]} scale={[14 + i % 4 * 5, 15 + i % 3 * 6, 12]} rotation={[0, i, 0]} receiveShadow><icosahedronGeometry args={[1, 1]} /><meshStandardMaterial color={i % 2 ? "#718e80" : "#799486"} roughness={1} /></mesh>; })}
     {[-1, 1].map((s) => <group key={s} position={[s * 25, 0, -5]}><StaticBatch>{Array.from({ length: 5 }, (_, i) => <group key={i} position={[0, 0, i * 2]}><Cylinder at={[0, 0.45, 0]} args={[0.08, 0.1, 0.9, 7]} color="#a38f61" /><Box at={[0, 0.68, 1]} size={[0.065, 0.11, 2]} color="#b7a276" /><Box at={[0, 0.36, 1]} size={[0.065, 0.11, 2]} color="#b7a276" /></group>)}</StaticBatch></group>)}
   </group>;
 });

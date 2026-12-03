@@ -4,7 +4,7 @@ import { memo, Suspense, useEffect, useMemo, useRef, type MutableRefObject } fro
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Sky } from "@react-three/drei";
 import { Physics, RigidBody, CapsuleCollider, CuboidCollider, type RapierRigidBody } from "@react-three/rapier";
-import { Bloom, EffectComposer, Vignette } from "@react-three/postprocessing";
+import { Bloom, BrightnessContrast, EffectComposer, HueSaturation, Vignette } from "@react-three/postprocessing";
 import * as THREE from "three";
 import World from "./World";
 import Character from "./Character";
@@ -175,7 +175,7 @@ const Weather = memo(function Weather({ phase, storm, reducedMotion }: { phase: 
   const ambient = useRef<THREE.HemisphereLight>(null);
   const rain = useRef<THREE.LineSegments>(null);
   const fog = useRef<THREE.Fog>(null);
-  const fogColors = useMemo(() => ({ clear: new THREE.Color("#adbfb0"), storm: new THREE.Color("#526578") }), []);
+  const fogColors = useMemo(() => ({ clear: new THREE.Color("#d3e6ec"), storm: new THREE.Color("#526578") }), []);
   const rainGeometry = useMemo(() => {
     const positions = new Float32Array(1100 * 6);
     for(let i=0;i<1100;i++) {
@@ -189,17 +189,17 @@ const Weather = memo(function Weather({ phase, storm, reducedMotion }: { phase: 
   useEffect(() => () => rainGeometry.dispose(), [rainGeometry]);
   useFrame(({clock},dt) => {
     const flash = !reducedMotion && phase === "storm" && Math.sin(clock.elapsedTime*1.8)>0.995 ? 1.9 : 0;
-    if(light.current) { light.current.intensity = 3.0 * (1-storm*.86)+flash; light.current.color.set(storm>.5?"#c5c5ee":"#ffe8b8"); }
-    if(ambient.current) ambient.current.intensity = 1.55 - storm * .8 + flash*.35;
-    if(fog.current) { fog.current.color.copy(fogColors.clear).lerp(fogColors.storm,storm); fog.current.near=25-storm*12; fog.current.far=95-storm*25; }
+    if(light.current) { light.current.intensity = 3.4 * (1-storm*.86)+flash; light.current.color.set(storm>.5?"#c5c5ee":"#fff0d0"); }
+    if(ambient.current) ambient.current.intensity = 1.3 - storm * .62 + flash*.35;
+    if(fog.current) { fog.current.color.copy(fogColors.clear).lerp(fogColors.storm,storm); fog.current.near=40-storm*26; fog.current.far=170-storm*100; }
     if(rain.current && storm>.45) { rain.current.visible=true; rain.current.position.y -= dt*17; if(rain.current.position.y<-10)rain.current.position.y=0; }
     else if(rain.current)rain.current.visible=false;
   });
   return <>
-    <Sky distance={450000} sunPosition={[35,19,-28]} turbidity={7} rayleigh={1.2} mieCoefficient={0.008} mieDirectionalG={0.82} />
-    <fog ref={fog} attach="fog" args={["#adbfb0",25,95]} />
-    <hemisphereLight ref={ambient} args={["#c7e8ed","#74836f",1.55]} />
-    <directionalLight ref={light} position={[25,29,-18]} intensity={3} color="#ffe3a3" castShadow shadow-mapSize={[2048,2048]} shadow-camera-left={-38} shadow-camera-right={38} shadow-camera-top={38} shadow-camera-bottom={-38} shadow-camera-near={1} shadow-camera-far={90} shadow-normalBias={0.035} shadow-bias={-0.0002} />
+    <Sky distance={450000} sunPosition={[30,24,24]} turbidity={2.4} rayleigh={2.3} mieCoefficient={0.003} mieDirectionalG={0.86} />
+    <fog ref={fog} attach="fog" args={["#d3e6ec",40,170]} />
+    <hemisphereLight ref={ambient} args={["#d2ebff","#6c9a4c",1.3]} />
+    <directionalLight ref={light} position={[30,34,24]} intensity={3.4} color="#fff0d0" castShadow shadow-mapSize={[2048,2048]} shadow-camera-left={-38} shadow-camera-right={38} shadow-camera-top={38} shadow-camera-bottom={-38} shadow-camera-near={1} shadow-camera-far={90} shadow-normalBias={0.035} shadow-bias={-0.0002} />
     <lineSegments ref={rain} geometry={rainGeometry} visible={false}><lineBasicMaterial color="#b6d8ea" transparent opacity={0.45} depthWrite={false} /></lineSegments>
   </>;
 });
@@ -225,11 +225,11 @@ const Engine = memo(function Engine(props: EngineProps) {
   const storm=game.phase==="preparing" ? 0 : Math.min(1,game.stormElapsed/3);
   const weatherStorm=game.phase==="preparing" ? game.elapsed/600*0.32 : storm;
   const heldKind=game.items.find(item=>item.id===game.carried)?.kind;
-  return <Canvas shadows={quality==="high" ? "percentage" : false} dpr={quality==="high"?[1,1.6]:[1,1]} camera={{fov:48,near:.1,far:160,position:[-20,8,5]}} gl={{antialias:true,powerPreference:"high-performance"}} fallback={<p>Для игры нужен браузер с поддержкой WebGL 2.</p>}>
+  return <Canvas shadows={quality==="high" ? "percentage" : false} dpr={quality==="high"?[1,1.6]:[1,1]} camera={{fov:48,near:.1,far:330,position:[-20,8,5]}} gl={{antialias:true,powerPreference:"high-performance"}} fallback={<p>Для игры нужен браузер с поддержкой WebGL 2.</p>}>
     <RendererHealth onError={onError}/>
     <Suspense fallback={null}>
       <Weather phase={game.phase} storm={weatherStorm} reducedMotion={reducedMotion} />
-      <World power={game.power} bridge={game.bridge} storm={storm} reducedMotion={reducedMotion} />
+      <World power={game.power} bridge={game.bridge} storm={storm} reducedMotion={reducedMotion} quality={quality} />
       {props.partner && <group position={[props.partner.position.x, props.partner.position.y - 0.74, props.partner.position.z]}>
         <Character color={{ mira: "#7ca98b", sasha: "#c98264", ren: "#9284ba", tim: "#c6a452" }[props.partner.character]} moving={false} running={false} carrying={!!props.partner.carried} />
         <WorldLabel position={[0, 2.2, 0]} text={props.partner.name} className="game-item-label" />
@@ -242,7 +242,7 @@ const Engine = memo(function Engine(props: EngineProps) {
       {game.items.filter(i=>i.status==="delivered").map((item,index)=><group key={item.id} position={[-15.3+index*.9,.08,-5.3]} scale={.8}><ItemVisual kind={item.kind}/></group>)}
       {game.power&&<group position={[LOCATIONS[game.power].interact[0]+1.5,.1,LOCATIONS[game.power].interact[2]-.8]}><ItemVisual kind="battery" highlighted/><pointLight position={[0,.8,0]} color="#ffe299" intensity={1.5} distance={4}/></group>}
       {(["shelter","shop","generator","bridge"] as const).map(key=><WorldLabel key={key} position={[LOCATIONS[key].interact[0],2.7,LOCATIONS[key].interact[2]]} text={LOCATIONS[key].label} detail={key==="shelter"?`Припасы · ${game.delivered.length}/3`:key==="shop"?game.power==="shop"?"Электричество подключено":"Сохранить продукты":key==="generator"?"Единственный аккумулятор":game.bridge?"Укреплён":"Нужны доски"} className="game-location-label" />)}
-      {quality==="high"&&<EffectComposer multisampling={0}><Bloom luminanceThreshold={1} intensity={0.34} mipmapBlur /><Vignette eskil={false} offset={0.16} darkness={0.23} /></EffectComposer>}
+      {quality==="high"&&<EffectComposer multisampling={0}><Bloom luminanceThreshold={1} intensity={0.32} mipmapBlur /><HueSaturation saturation={0.12} /><BrightnessContrast contrast={0.06} /><Vignette eskil={false} offset={0.2} darkness={0.2} /></EffectComposer>}
       <Ready onReady={onReady} />
     </Suspense>
   </Canvas>;
