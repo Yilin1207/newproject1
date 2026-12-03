@@ -230,7 +230,7 @@ const Engine = memo(function Engine(props: EngineProps) {
     <Suspense fallback={null}>
       <Weather phase={game.phase} storm={weatherStorm} reducedMotion={reducedMotion} />
       <World power={game.power} bridge={game.bridge} storm={storm} reducedMotion={reducedMotion} />
-      {props.partner && <group position={[props.partner.position.x, props.partner.position.y - 0.74, props.partner.position.z]}>
+      {props.partner && <group position={[props.partner.position.x, props.partner.position.y, props.partner.position.z]}>
         <Character color={{ mira: "#7ca98b", sasha: "#c98264", ren: "#9284ba", tim: "#c6a452" }[props.partner.character]} moving={false} running={false} carrying={!!props.partner.carried} />
         <WorldLabel position={[0, 2.2, 0]} text={props.partner.name} className="game-item-label" />
       </group>}

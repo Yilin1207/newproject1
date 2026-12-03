@@ -88,6 +88,7 @@ function parse(raw: string | null): DemoState {
     const room = data.room;
     const validRoom =
       room &&
+      typeof room.code === "string" &&
       /^[A-Z0-9]{6}$/.test(room.code) &&
       ["lobby", "preparing", "finished"].includes(room.phase) &&
       typeof room.ready === "boolean" &&
@@ -280,7 +281,11 @@ export function clearHistory() {
 
 export function saveCoopResult(id: string, game: GameState) {
   initialize();
-  if (state.history.some(result => result.id === id)) return !storageError;
+  if (state.history.some(result => result.id === id)) {
+    // A failed write keeps the result in memory. Retry without duplicating it.
+    if (storageError) update(state);
+    return !storageError;
+  }
   const outcome = getOutcome(game);
   const result: Result = {
     id, mode: "coop", date: new Date().toISOString(), title: outcome.title, score: outcome.score,

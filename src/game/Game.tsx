@@ -324,6 +324,8 @@ export default function Game(props: Props) {
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.matches("input,select")) return;
+      // Preserve native keyboard activation for intro and pause-menu buttons.
+      if (!activeRef.current && e.code !== "Escape" && e.code !== "KeyH") return;
       if (
         [
           "KeyW",

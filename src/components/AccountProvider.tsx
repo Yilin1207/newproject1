@@ -56,6 +56,7 @@ export default function AccountProvider({ children }: { children: ReactNode }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Не удалось выполнить запрос.");
       setAccount(data.account);
+      setReady(true);
       setError("");
     } finally { changing.current = false; }
   }

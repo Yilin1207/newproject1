@@ -55,3 +55,23 @@ test("create button waits for the client before accepting input", async ({ page,
   }
   await createRoom(page, !!isMobile);
 });
+
+test("Space activates the game intro and pause menu buttons", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "Keyboard controls are checked on desktop");
+  test.setTimeout(60_000);
+  await page.goto("/lobby");
+  await createRoom(page, false);
+  await page.getByRole("button", { name: "Я готов", exact: true }).click();
+  await page.getByRole("button", { name: "Начать игру", exact: true }).click();
+  const enter = page.getByRole("button", { name: /Выйти на улицу/ });
+  await expect(enter).toBeVisible({ timeout: 45_000 });
+  await enter.focus();
+  await page.keyboard.press("Space");
+  await expect(enter).toBeHidden();
+  await page.keyboard.press("Escape");
+  const resume = page.getByRole("button", { name: /Продолжить/ });
+  await expect(resume).toBeVisible();
+  await resume.focus();
+  await page.keyboard.press("Space");
+  await expect(resume).toBeHidden();
+});

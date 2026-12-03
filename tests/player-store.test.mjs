@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   changeRoom, clearHistory, createRoom, finishDemo,
-  hasStorageError, saveProfile, selectCharacter,
+  hasStorageError, saveCoopResult, saveProfile, selectCharacter,
 } from "../src/lib/demo-store.ts";
 import {
   advanceGame, createGame, getOutcome, PREPARATION_SECONDS, STORM_SECONDS,
@@ -126,5 +126,28 @@ test("real game results survive reloads without demo fallbacks", async (t) => {
     assert.equal(hasStorageError(), false);
     assert.equal(read().character, "ren");
     assert.deepEqual(read().history, []);
+  });
+
+  await t.test("retrying a co-op result persists a failed write without duplicates", () => {
+    const game = advanceGame(createGame("ren"), PREPARATION_SECONDS + STORM_SECONDS);
+    failWrites = true;
+    assert.equal(saveCoopResult("retry-match", game), false);
+    assert.deepEqual(read().history, []);
+    failWrites = false;
+    assert.equal(saveCoopResult("retry-match", game), true);
+    assert.equal(read().history.length, 1);
+    assert.equal(read().history[0].id, "retry-match");
+    assert.equal(read().history[0].mode, "coop");
+    const result = read().history[0];
+    assert.equal(saveCoopResult("retry-match", game), true);
+    assert.deepEqual(read().history, [result]);
+  });
+
+  await t.test("a room with a numeric code is not restored as a usable room", () => {
+    storageListener({ key, newValue: JSON.stringify({
+      room: { code: 123456, phase: "lobby", ready: false, supplies: false, bridge: false, power: null },
+    }) });
+    selectCharacter("mira");
+    assert.equal(read().room, null);
   });
 });

@@ -5,7 +5,7 @@ import { useAccount } from "@/components/AccountProvider";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { characters, saveCoopResult, useDemo } from "@/lib/demo-store";
+import { characters, saveCoopResult, useDemo, useDemoReady } from "@/lib/demo-store";
 import type { GameAction, RoomView } from "@/lib/coop-types";
 import type { GameState, Vec3 } from "@/game/model";
 
@@ -31,12 +31,15 @@ function remember(ticket: Ticket | null) {
 }
 export default function CoopPage() {
   const profile = useDemo();
+  const profileReady = useDemoReady();
   const { account, refresh } = useAccount();
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const [view, setView] = useState<RoomView | null>(null);
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [restoring, setRestoring] = useState(true);
+  const disabled = busy || restoring || !profileReady;
   const position = useRef<Vec3 | undefined>(undefined);
   const pending = useRef<Command[]>([]);
   const reset = useCallback(() => {
@@ -48,19 +51,25 @@ export default function CoopPage() {
   }, []);
   useEffect(() => {
     let cancelled = false;
-    try {
-      const stored = JSON.parse(sessionStorage.getItem(storageKey) || "null");
-      if (stored?.token && stored?.code) {
-        request({ code: stored.code, action: "sync" }, stored.token)
-          .then(data => { if (!cancelled) { setView(data.view); setTicket(stored); } })
-          .catch(e => {
+    const timer = setTimeout(async () => {
+      try {
+        const stored = JSON.parse(sessionStorage.getItem(storageKey) || "null");
+        if (typeof stored?.token === "string" && stored.token.length > 0 &&
+          typeof stored.code === "string" && /^[A-F0-9]{6}$/.test(stored.code)) {
+          try {
+            const data = await request({ code: stored.code, action: "sync" }, stored.token);
+            if (!cancelled) { setView(data.view); setTicket(stored); }
+          } catch (e) {
             if (cancelled) return;
-            if (e.status === 403 || e.status === 404) remember(null);
+            const problem = e as Error & { status?: number };
+            if (problem.status === 403 || problem.status === 404) remember(null);
             else setTicket(stored);
-          });
-      }
-    } catch {}
-    return () => { cancelled = true; };
+          }
+        } else if (stored !== null) remember(null);
+      } catch { remember(null); }
+      finally { if (!cancelled) setRestoring(false); }
+    }, 0);
+    return () => { cancelled = true; clearTimeout(timer); };
   }, []);
   useEffect(() => {
     if (!ticket) return;
@@ -84,6 +93,7 @@ export default function CoopPage() {
     return () => { stopped = true; clearTimeout(timer); };
   }, [ticket, reset]);
   async function enter(action: "create" | "join" | "invite" | "acceptInvite" | "resume", options: { friend?: string; code?: string; matchId?: string } = {}) {
+    if (disabled) return;
     setBusy(true);
     setError("");
     try {
@@ -112,6 +122,7 @@ export default function CoopPage() {
     onComplete={(game: GameState) => saveCoopResult(view.matchId, game)} />;
   return <><section className="card mx-auto max-w-xl p-7">
     <h1 className="text-2xl font-semibold">Игра вдвоём</h1>
+    {restoring && <p role="status" className="my-3">Восстанавливаем подключение…</p>}
     {error && <p role="alert" className="my-3">{error}</p>}
     {ticket ? <>
       {view?.invited ? <p className="mt-5" role="status">Приглашение отправлено игроку <strong>{view.invited}</strong>. Когда друг примет его, начнётся игра.</p> : <>
@@ -122,16 +133,16 @@ export default function CoopPage() {
     </> : <>
       <p className="my-4">Выберите героя в профиле, создайте комнату и передайте код другу. Оба игрока должны открыть один сервер.</p>
       <p className="mb-4">{account?.username ?? profile.name} · {characters.find(c => c.id === profile.character)?.name}</p>
-      <button disabled={busy} className="button-primary" onClick={() => enter("create")}>Создать комнату на двоих</button>
+      <button disabled={disabled} className="button-primary" onClick={() => enter("create")}>Создать комнату на двоих</button>
       <form className="mt-6" onSubmit={e => { e.preventDefault(); void enter("join"); }}>
         <label htmlFor="coop-code">Код комнаты друга</label>
         <input id="coop-code" className="field my-2" value={code} maxLength={6} pattern="[A-F0-9]{6}" required onChange={e => setCode(e.target.value.toUpperCase())} />
-        <button disabled={busy} className="button-secondary">Присоединиться</button>
+        <button disabled={disabled} className="button-secondary">Присоединиться</button>
       </form>
     </>}
     <Link className="block mt-6 underline" href="/lobby">В лобби</Link>
   </section>
-    {!ticket && <AccountFriends busy={busy} invite={friend => void enter("invite", { friend })}
+    {!ticket && <AccountFriends busy={disabled} invite={friend => void enter("invite", { friend })}
       join={(room, resume) => void enter(resume ? "resume" : "acceptInvite", room)} />}
   </>;
 }

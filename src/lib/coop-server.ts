@@ -53,7 +53,11 @@ export function roomCommand(body: Record<string, unknown>, token: string, userna
   if (action === "resume" || action === "acceptInvite") {
     if (!username || !room?.invited || room.matchId !== body.matchId) throw new RoomError("Приглашение больше не действует.", 404);
     const member = room.players.find(p => p.account === username);
-    if (member) return { token: member.token, view: snapshot(room, member) };
+    if (member) {
+      advance(room);
+      room.seen = Date.now();
+      return { token: member.token, view: snapshot(room, member) };
+    }
     if (action === "resume" || room.invited !== username) throw new RoomError("Нет доступа к комнате.", 403);
     if (activeRoom(username)) throw new RoomError("Сначала покиньте свою текущую комнату.", 409);
   }
@@ -63,6 +67,8 @@ export function roomCommand(body: Record<string, unknown>, token: string, userna
     if (existing) {
       if (existing.invited !== invitee) throw new RoomError("Сначала покиньте свою текущую комнату.", 409);
       const player = existing.players.find(p => p.account === username)!;
+      advance(existing);
+      existing.seen = Date.now();
       return { token: player.token, view: snapshot(existing, player) };
     }
   }

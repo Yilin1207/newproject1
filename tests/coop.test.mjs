@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { roomCommand } from "../src/lib/coop-server.ts";
+import { closeRoom, roomCommand } from "../src/lib/coop-server.ts";
+import { PREPARATION_SECONDS, STORM_SECONDS } from "../src/game/model.ts";
 
 test("two players share pickups, repairs, storm and membership", () => {
   const first = roomCommand({ action: "create", name: "Мира", character: "mira" }, "");
@@ -25,4 +26,31 @@ test("two players share pickups, repairs, storm and membership", () => {
   assert.equal(act(second, "sync").game.phase, "storm");
   act(second, "leave");
   assert.throws(() => act(first, "sync"), /закрыта/);
+});
+
+test("returning to a private room refreshes its clock and inactivity deadline", (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const invite = () => roomCommand({ action: "invite", character: "mira" }, "", "host", "guest");
+  const first = invite();
+  const room = { code: first.view.code, matchId: first.view.matchId };
+  const accept = () => roomCommand({ action: "acceptInvite", character: "sasha", ...room }, "", "guest");
+  const resume = () => roomCommand({ action: "resume", ...room }, "", "host");
+  try {
+    accept();
+    now += 2_000;
+    assert.equal(invite().view.game.elapsed, 2);
+    now += PREPARATION_SECONDS * 1_000;
+    const storm = resume().view.game;
+    assert.equal(storm.phase, "storm");
+    assert.equal(storm.stormElapsed, 2);
+    now += STORM_SECONDS * 1_000;
+    assert.equal(accept().view.game.phase, "finished");
+    now += 19 * 60_000;
+    accept();
+    now += 19 * 60_000;
+    assert.equal(resume().token, first.token);
+  } finally {
+    closeRoom(room.code, room.matchId);
+  }
 });
