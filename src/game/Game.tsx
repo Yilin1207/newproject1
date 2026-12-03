@@ -32,6 +32,7 @@ import {
 } from "./model";
 import "./game.css";
 import type { CoopControls } from "@/lib/coop-types";
+import { useSoloPresence } from "@/lib/solo-presence";
 
 type Props = {
   coop?: CoopControls;
@@ -188,6 +189,7 @@ export default function Game(props: Props) {
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [started, setStarted] = useState(false);
+  const [closedByAdmin, setClosedByAdmin] = useState(false);
   const [paused, setPaused] = useState(false);
   const [confirmStorm, setConfirmStorm] = useState(false);
   const [position, setPosition] = useState<Vec3>({
@@ -225,6 +227,7 @@ export default function Game(props: Props) {
     !paused &&
     !confirmStorm &&
     !loadError &&
+    !closedByAdmin &&
     game.phase !== "finished";
   const activeRef = useRef(active);
   const outcome = getOutcome(game);
@@ -237,6 +240,13 @@ export default function Game(props: Props) {
     setGame(next);
   }, []);
   const onReady = useCallback(() => setReady(true), []);
+  const onClosedByAdmin = useCallback(() => setClosedByAdmin(true), []);
+  const onAdminNotice = useCallback((text: string) => {
+    const current = gameRef.current;
+    update({ ...current, lastMessage: text, events: [...current.events, text].slice(-8) });
+  }, [update]);
+  // Single-player games report their progress so they appear on the administrator dashboard.
+  useSoloPresence(!act && started, props.name, props.character, gameRef, onClosedByAdmin, onAdminNotice);
   const onError = useCallback(() => setLoadError(true), []);
   const onPosition = useCallback((p: Vec3) => { setPosition(p); move?.(p); }, [move]);
   const action = useCallback(() => {
@@ -485,6 +495,16 @@ export default function Game(props: Props) {
         </div>
       )}
       {props.coop?.error && <p role="alert" className="absolute top-2 left-2 z-50 rounded bg-white p-3 text-black">{props.coop.error}</p>}
+      {closedByAdmin && (
+        <div className="game-loading" role="alert">
+          <span className="game-eyebrow">ИГРА ЗАВЕРШЕНА</span>
+          <h2>Администратор завершил вашу игру</h2>
+          <p>Вернитесь в лобби, чтобы начать новую историю.</p>
+          <button className="game-button" onClick={props.onExit}>
+            Вернуться в лобби
+          </button>
+        </div>
+      )}
       {loadError && (
         <div className="game-loading" role="alert">
           <span className="game-eyebrow">НЕ УДАЛОСЬ ОТКРЫТЬ 3D-СЦЕНУ</span>

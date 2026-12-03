@@ -9,3 +9,4 @@ export type CoopControls = {
   act: (action: GameAction, position: Vec3, facing?: Vec3) => void;
   error: string;
 };
+export type AdminEvent = { at: number; kind: "create" | "join" | "leave" | "expired" | "admin"; text: string; code?: string };
