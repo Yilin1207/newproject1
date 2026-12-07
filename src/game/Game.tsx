@@ -33,39 +33,19 @@ import {
 import "./game.css";
 import type { CoopControls } from "@/lib/coop-types";
 import { useSoloPresence } from "@/lib/solo-presence";
+import { saveGameSettings, useDemo, type GameSettings } from "@/lib/demo-store";
 
 type Props = {
   coop?: CoopControls;
+  soloMatchId?: string;
+  onSoloReplay?: () => Promise<string>;
   character: CharacterId;
   name: string;
   reducedMotion: boolean;
   hints: boolean;
   onExit: () => void;
-  onComplete: (game: GameState) => boolean;
+  onComplete: (game: GameState, matchId?: string) => boolean | Promise<boolean>;
 };
-type Settings = {
-  volume: number;
-  sensitivity: number;
-  quality: "high" | "low";
-};
-function readSettings(): Settings {
-  try {
-    const stored = JSON.parse(
-      localStorage.getItem("nash-rayon.game-settings.v1") || "null",
-    );
-    if (
-      stored &&
-      Number.isFinite(stored.volume) &&
-      Number.isFinite(stored.sensitivity)
-    )
-      return {
-        volume: Math.max(0, Math.min(1, stored.volume)),
-        sensitivity: Math.max(0.4, Math.min(2, stored.sensitivity)),
-        quality: stored.quality === "low" ? "low" : "high",
-      };
-  } catch {}
-  return { volume: 0.25, sensitivity: 1, quality: "high" };
-}
 
 class SceneBoundary extends Component<
   { children: ReactNode; onExit: () => void; onError: () => void },
@@ -189,17 +169,24 @@ export default function Game(props: Props) {
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [started, setStarted] = useState(false);
-  const [closedByAdmin, setClosedByAdmin] = useState(false);
   const [paused, setPaused] = useState(false);
   const [confirmStorm, setConfirmStorm] = useState(false);
+  const [initialPosition, setInitialPosition] = useState<Vec3 | null>(() => props.coop?.view.position ?? null);
   const [position, setPosition] = useState<Vec3>({
     x: SPAWN[0],
     y: 0,
     z: SPAWN[2],
   });
-  const [settings, setSettings] = useState<Settings>(readSettings);
+  const storedSettings = useDemo().gameSettings;
+  const [settingsDraft, setSettingsDraft] = useState<Partial<GameSettings>>({});
+  const settings = { ...storedSettings, ...settingsDraft };
+  const pendingSettings = useRef<Partial<GameSettings> | null>(null);
+  const submittedSettings = useRef<Partial<GameSettings> | null>(null);
+  const settingsTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [settingsError, setSettingsError] = useState(false);
+  const [navigationBusy, setNavigationBusy] = useState(false);
+  const [navigationError, setNavigationError] = useState("");
   const [showSettings, setShowSettings] = useState(false);
-  const [session, setSession] = useState(0);
   const [saved, setSaved] = useState<boolean | null>(null);
   const [throwOrigin, setThrowOrigin] = useState<{
     id: string;
@@ -221,15 +208,6 @@ export default function Game(props: Props) {
     facing: { x: Math.sin(1.3), y: 0, z: -Math.cos(1.3) },
     position: { x: SPAWN[0], y: 0, z: SPAWN[2] },
   });
-  const active =
-    started &&
-    ready &&
-    !paused &&
-    !confirmStorm &&
-    !loadError &&
-    !closedByAdmin &&
-    game.phase !== "finished";
-  const activeRef = useRef(active);
   const outcome = getOutcome(game);
   const nearby = getNearbyInteraction(game, position);
   const carried = game.items.find((i) => i.id === game.carried);
@@ -240,13 +218,31 @@ export default function Game(props: Props) {
     setGame(next);
   }, []);
   const onReady = useCallback(() => setReady(true), []);
-  const onClosedByAdmin = useCallback(() => setClosedByAdmin(true), []);
   const onAdminNotice = useCallback((text: string) => {
     const current = gameRef.current;
     update({ ...current, lastMessage: text, events: [...current.events, text].slice(-8) });
   }, [update]);
-  // Single-player games report their progress so they appear on the administrator dashboard.
-  useSoloPresence(!act && started, props.name, props.character, gameRef, onClosedByAdmin, onAdminNotice);
+  const readSnapshot = useCallback(() => started
+    ? { game: gameRef.current, position: controls.current.position } : null, [started]);
+  const restore = useCallback((state: GameState, player: Vec3 | null, wasStarted: boolean) => {
+    update(state);
+    if (player) {
+      controls.current.position = player;
+      setInitialPosition(player);
+      setPosition(player);
+    }
+    setStarted(wasStarted);
+    setPaused(wasStarted && state.phase !== "finished");
+  }, [update]);
+  const presence = useSoloPresence(props.soloMatchId, props.name, props.character, readSnapshot, restore, onAdminNotice);
+  const connected = !!act || presence.ready;
+  const active = started && ready && connected && !paused && !confirmStorm && !loadError &&
+    !presence.error && !navigationBusy && game.phase !== "finished";
+  const activeRef = useRef(active);
+  const flush = presence.flush;
+  useEffect(() => {
+    if (!act && started) flush();
+  }, [act, started, game.phase, game.items, flush]);
   const onError = useCallback(() => setLoadError(true), []);
   const onPosition = useCallback((p: Vec3) => { setPosition(p); move?.(p); }, [move]);
   const action = useCallback(() => {
@@ -306,13 +302,29 @@ export default function Game(props: Props) {
   }, [active]);
   useEffect(() => {
     sound.current?.set(settings.volume, game.phase === "storm", !active);
-    try {
-      localStorage.setItem(
-        "nash-rayon.game-settings.v1",
-        JSON.stringify(settings),
-      );
-    } catch {}
-  }, [settings, active, game.phase]);
+  }, [settings.volume, active, game.phase]);
+  const persistSettings = useCallback(() => {
+    clearTimeout(settingsTimer.current);
+    const draft = pendingSettings.current;
+    if (!draft || submittedSettings.current === draft) return;
+    submittedSettings.current = draft;
+    void saveGameSettings(draft).then(ok => {
+      if (pendingSettings.current !== draft) return;
+      submittedSettings.current = null;
+      setSettingsError(!ok);
+      if (ok) {
+        pendingSettings.current = null;
+        setSettingsDraft({});
+      }
+    });
+  }, []);
+  useEffect(() => persistSettings, [persistSettings]);
+  function changeSettings(change: Partial<GameSettings>) {
+    pendingSettings.current = { ...pendingSettings.current, ...change };
+    setSettingsDraft(previous => ({ ...previous, ...change }));
+    clearTimeout(settingsTimer.current);
+    settingsTimer.current = setTimeout(persistSettings, 300);
+  }
   useEffect(() => {
     if (act) return;
     let previous = performance.now();
@@ -324,13 +336,19 @@ export default function Game(props: Props) {
     }, 100);
     return () => clearInterval(interval);
   }, [update, act]);
+  const { onComplete, soloMatchId } = props;
+  const refreshResult = useCallback(async () => {
+    setSaved(null);
+    try { setSaved(await onComplete(game, soloMatchId)); }
+    catch { setSaved(false); }
+  }, [game, onComplete, soloMatchId]);
   useEffect(() => {
-    if (game.phase === "finished" && !completed.current) {
+    if (game.phase === "finished" && (act || presence.finished) && !completed.current) {
       completed.current = true;
-      setSaved(props.onComplete(game));
+      void refreshResult();
       sound.current?.chime();
     }
-  }, [game, props]);
+  }, [game.phase, refreshResult, act, presence.finished]);
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.matches("input,select")) return;
@@ -394,25 +412,23 @@ export default function Game(props: Props) {
     setPaused(false);
     root.current?.focus();
   }
-  function restart() {
-    const next = createGame(props.character);
-    update(next);
-    completed.current = false;
-    setSaved(null);
-    setStarted(false);
-    setPaused(false);
-    setConfirmStorm(false);
-    setReady(false);
-    setThrowOrigin(undefined);
-    controls.current.position = { x: SPAWN[0], y: 0, z: SPAWN[2] };
-    controls.current.yaw = -1.3;
-    controls.current.pitch = 0.47;
-    controls.current.zoom = 10;
-    controls.current.jump = false;
-    controls.current.keys.clear();
-    setPosition(controls.current.position);
-    setSession((n) => n + 1);
+  async function navigate(replay = false) {
+    if (navigationBusy) return;
+    setNavigationBusy(true);
+    setNavigationError("");
+    try {
+      if (replay && props.onSoloReplay) await props.onSoloReplay();
+      else {
+        if (!act && !await presence.end()) throw new Error("Не удалось закрыть игру. Попробуйте ещё раз.");
+        await props.onExit();
+      }
+    } catch (error) {
+      setNavigationError(error instanceof Error ? error.message : "Не удалось вернуться в лобби.");
+    } finally {
+      setNavigationBusy(false);
+    }
   }
+  const exit = () => { void navigate(); };
   function touchKey(code: string, down: boolean) {
     if (down) controls.current.keys.add(code);
     else controls.current.keys.delete(code);
@@ -467,7 +483,7 @@ export default function Game(props: Props) {
           );
         }}
       >
-        <SceneBoundary key={session} onExit={props.onExit} onError={onError}>
+        {connected && <SceneBoundary onExit={exit} onError={onError}>
           <Engine
             partner={props.coop?.view.partner}
             game={game}
@@ -476,32 +492,35 @@ export default function Game(props: Props) {
             quality={settings.quality}
             reducedMotion={props.reducedMotion}
             playerPosition={position}
+            initialPosition={initialPosition}
             throwOrigin={throwOrigin}
             onReady={onReady}
             onError={onError}
             onPosition={onPosition}
           />
-        </SceneBoundary>
+        </SceneBoundary>}
       </div>
-      {!ready && (
+      {!ready && !presence.blocked && (
         <div className="game-loading" role="status">
           <span className="game-loader" />
           <span className="game-eyebrow">НАШ РАЙОН</span>
           <h2>Собираем маленький мир</h2>
-          <p>Подготавливаем окружение, освещение и физику…</p>
-          <button className="game-text-button" onClick={props.onExit}>
+          <p>{connected ? "Подготавливаем окружение, освещение и физику…" : "Загружаем игру с сервера…"}</p>
+          <button className="game-text-button" onClick={exit} disabled={!connected || navigationBusy}>
             Вернуться в лобби
           </button>
         </div>
       )}
       {props.coop?.error && <p role="alert" className="absolute top-2 left-2 z-50 rounded bg-white p-3 text-black">{props.coop.error}</p>}
-      {closedByAdmin && (
+      {(navigationError || (presence.error && !presence.blocked)) && (
+        <p role="alert" className="absolute top-2 left-2 z-50 rounded bg-white p-3 text-black">{navigationError || presence.error}</p>
+      )}
+      {presence.blocked && (
         <div className="game-loading" role="alert">
-          <span className="game-eyebrow">ИГРА ЗАВЕРШЕНА</span>
-          <h2>Администратор завершил вашу игру</h2>
-          <p>Вернитесь в лобби, чтобы начать новую историю.</p>
-          <button className="game-button" onClick={props.onExit}>
-            Вернуться в лобби
+          <h2>{presence.closed ? "Администратор завершил вашу игру" : "Игра приостановлена"}</h2>
+          <p>{presence.error}</p>
+          <button className="game-button" onClick={presence.closed ? exit : () => window.location.reload()}>
+            {presence.closed ? "Вернуться в лобби" : "Загрузить актуальную игру"}
           </button>
         </div>
       )}
@@ -510,12 +529,12 @@ export default function Game(props: Props) {
           <span className="game-eyebrow">НЕ УДАЛОСЬ ОТКРЫТЬ 3D-СЦЕНУ</span>
           <h2>Район пока не загрузился</h2>
           <p>Проверьте поддержку WebGL 2 и аппаратное ускорение браузера.</p>
-          <button className="game-button" onClick={props.onExit}>
+          <button className="game-button" onClick={exit}>
             Вернуться в лобби
           </button>
         </div>
       )}
-      {ready && (
+      {ready && !presence.blocked && (
         <>
           <header className="game-topbar">
             <div className="game-story">
@@ -664,7 +683,7 @@ export default function Game(props: Props) {
             <div className="game-shade">
               <section className="game-intro game-panel">
                 <CharacterPortrait
-                  character={props.character}
+                  character={game.character}
                   className="game-intro-portrait"
                 />
                 <span className="game-eyebrow">ВАША ИСТОРИЯ НАЧИНАЕТСЯ</span>
@@ -695,7 +714,7 @@ export default function Game(props: Props) {
                   <br />
                   Зажмите мышь для обзора. Ресурсы отмечены на карте.
                 </p>
-                <button className="game-text-button" onClick={props.onExit}>
+                <button className="game-text-button" onClick={exit}>
                   Вернуться в лобби
                 </button>
               </section>
@@ -736,12 +755,13 @@ export default function Game(props: Props) {
                   <p>{goal.title}</p>
                 </div>
                 <div className="game-result-actions">
-                  <button className="game-button" onClick={act ? props.onExit : restart}>
+                  <button className="game-button" disabled={navigationBusy || (!act && !presence.finished)} onClick={() => void navigate(!act)}>
                     Новая история ↻
                   </button>
                   <button
                     className="game-button secondary"
-                    onClick={props.onExit}
+                    disabled={navigationBusy || (!act && !presence.finished)}
+                    onClick={exit}
                   >
                     Вернуться в лобби
                   </button>
@@ -751,8 +771,9 @@ export default function Game(props: Props) {
                     ? "Сохраняем результат…"
                     : saved
                       ? "Результат добавлен в историю профиля."
-                      : "Браузер запретил сохранение: результат доступен только в этой вкладке."}
+                      : "Результат сохранён на сервере. Не удалось обновить историю профиля."}
                 </small>
+                {saved === false && <button className="game-text-button" onClick={refreshResult}>Обновить историю</button>}
               </section>
             </div>
           )}
@@ -790,7 +811,7 @@ export default function Game(props: Props) {
                         step=".05"
                         value={settings.volume}
                         onChange={(e) =>
-                          setSettings({ ...settings, volume: +e.target.value })
+                          void changeSettings({ volume: +e.target.value })
                         }
                       />
                     </label>
@@ -805,8 +826,7 @@ export default function Game(props: Props) {
                         step=".1"
                         value={settings.sensitivity}
                         onChange={(e) =>
-                          setSettings({
-                            ...settings,
+                          void changeSettings({
                             sensitivity: +e.target.value,
                           })
                         }
@@ -817,9 +837,8 @@ export default function Game(props: Props) {
                       <select
                         value={settings.quality}
                         onChange={(e) =>
-                          setSettings({
-                            ...settings,
-                            quality: e.target.value as Settings["quality"],
+                          void changeSettings({
+                            quality: e.target.value as GameSettings["quality"],
                           })
                         }
                       >
@@ -829,9 +848,10 @@ export default function Game(props: Props) {
                         </option>
                       </select>
                     </label>
+                    {settingsError && <p role="alert">Не удалось сохранить настройки. <button onClick={persistSettings}>Повторить</button></p>}
                   </div>
                 )}
-                <button className="game-text-button" onClick={props.onExit}>
+                <button className="game-text-button" onClick={exit} disabled={navigationBusy}>
                   Выйти в лобби
                 </button>
                 <small>Незавершённая подготовка будет сброшена.</small>

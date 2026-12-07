@@ -1,130 +1,47 @@
-import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  changeRoom, clearHistory, createRoom, finishDemo,
-  hasStorageError, saveProfile, selectCharacter,
-} from "../src/lib/demo-store.ts";
-import {
-  advanceGame, createGame, getOutcome, PREPARATION_SECONDS, STORM_SECONDS,
-  beginStorm, interact, LOCATIONS, toVec3,
-} from "../src/game/model.ts";
+import test from "node:test";
+import { initialProfile, legacyProfile } from "../src/lib/profile-types.ts";
+import { refreshProfile, saveGameSettings, saveProfile } from "../src/lib/demo-store.ts";
 
-const key = "nash-rayon.frontend.v1";
-const legacy = {
-  id: "previous-game", date: "2026-11-01T12:00:00Z",
-  title: "Прошлая игра", score: 1, power: "shop",
-};
-let stored = JSON.stringify({ name: "Игрок", history: [legacy] });
-let storageListener;
-let failWrites = false;
-globalThis.window = {
-  addEventListener(type, listener) {
-    if (type === "storage") storageListener = listener;
-  },
-};
-globalThis.localStorage = {
-  getItem(storageKey) {
-    assert.equal(storageKey, key);
-    return stored;
-  },
-  setItem(storageKey, value) {
-    assert.equal(storageKey, key);
-    if (failWrites) throw new Error("Storage blocked");
-    stored = value;
-  },
-};
-const read = () => JSON.parse(stored);
+const legacy = { id: "previous-game", date: "2026-11-01T12:00:00.000Z", title: "Прошлая игра", score: 1, power: "shop" };
 
-test("real game results survive reloads without demo fallbacks", async (t) => {
-  await t.test("first action loads and preserves the existing profile", () => {
-    selectCharacter("ren");
-    assert.equal(read().name, "Игрок");
-    assert.deepEqual(read().history, [legacy]);
-    assert.equal(read().history[0].character, undefined);
-    assert.equal(read().history[0].durationSeconds, undefined);
+test("legacy profiles keep real results, unknown stats, room and valid settings", () => {
+  const room = { code: "ABC234", ready: true, phase: "preparing", supplies: false, bridge: false, power: null };
+  const migrated = legacyProfile({
+    name: " Игрок ", room, history: [null, { ...legacy, demo: true }, { ...legacy, character: "wrong", suppliesCount: 4 }],
+  }, { volume: 0, sensitivity: 2, quality: "low" });
+  assert.deepEqual(migrated, {
+    ...initialProfile, name: "Игрок", room: { ...room, matchId: null }, history: [legacy],
+    gameSettings: { volume: 0, sensitivity: 2, quality: "low" },
   });
+});
 
-  await t.test("a completed game saves its actual outcome and time once", () => {
-    createRoom();
-    changeRoom({ phase: "preparing" });
-    const game = advanceGame(createGame("ren"), PREPARATION_SECONDS + STORM_SECONDS);
-    assert.equal(game.phase, "finished");
-    const outcome = getOutcome(game);
-    const details = {
-      title: outcome.title, personalComplete: outcome.personalComplete,
-      character: game.character,
-      durationSeconds: Math.round(game.elapsed + game.stormElapsed),
-      suppliesCount: outcome.suppliesCount,
-    };
-    changeRoom({ supplies: game.delivered.length === 3, bridge: game.bridge, power: game.power });
-    finishDemo(details);
-    finishDemo(details);
-    const result = read().history[0];
-    assert.equal(read().history.length, 2);
-    assert.equal(result.score, outcome.score);
-    assert.equal(result.title, outcome.title);
-    assert.equal(result.personalComplete, outcome.personalComplete);
-    assert.equal(result.character, "ren");
-    assert.equal(result.suppliesCount, 0);
-    assert.equal(result.bridge, false);
-    assert.equal(result.durationSeconds, PREPARATION_SECONDS + STORM_SECONDS);
-    assert.ok(Math.abs(Date.now() - Date.parse(result.date)) < 5000);
-    storageListener({ key, newValue: stored });
-    selectCharacter("mira");
-    assert.deepEqual(read().history[0], result);
+test("an interrupted import keeps the source and retries, subsequent changes send only dirty fields", async t => {
+  const values = new Map([["nash-rayon.frontend.v1", JSON.stringify({ name: "Игрок", history: [legacy] })]]);
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    if (options.method === "GET") return Response.json(initialProfile);
+    const body = JSON.parse(options.body);
+    requests.push(body);
+    if (!available) throw new TypeError("network unavailable");
+    return Response.json(initialProfile);
   });
-
-  await t.test("restoring mixed data rejects fixtures and sanitizes optional fields", () => {
-    storageListener({ key, newValue: JSON.stringify({
-      name: "Игрок", history: [
-        null, "invalid", { ...legacy, id: "fixture", demo: true },
-        { ...legacy, character: "unknown", durationSeconds: -1, personalComplete: "yes", suppliesCount: 4, bridge: "yes" },
-      ],
-    }) });
-    selectCharacter("tim");
-    assert.deepEqual(read().history, [legacy]);
-  });
-
-  await t.test("partial deliveries and a repaired bridge survive storage reload", () => {
-    createRoom();
-    let game = createGame("sasha");
-    for (const [id, destination] of [["food", "shelter"], ["planks", "bridge"]]) {
-      game = interact(game, game.items.find((item) => item.id === id).position);
-      game = interact(game, toVec3(LOCATIONS[destination].interact));
-    }
-    game = advanceGame(beginStorm(advanceGame(game, 47)), STORM_SECONDS);
-    const outcome = getOutcome(game);
-    changeRoom({ phase: "preparing", supplies: game.delivered.length === 3, bridge: game.bridge, power: game.power });
-    finishDemo({
-      title: outcome.title, personalComplete: outcome.personalComplete,
-      character: game.character, durationSeconds: game.elapsed + game.stormElapsed,
-      suppliesCount: outcome.suppliesCount,
-    });
-    storageListener({ key, newValue: stored });
-    selectCharacter("mira");
-    const result = read().history[0];
-    assert.equal(result.suppliesCount, 1);
-    assert.equal(result.bridge, true);
-    assert.equal(result.personalComplete, true);
-    assert.equal(result.durationSeconds, 65);
-  });
-
-  await t.test("clearing history persists an empty history and preserves the profile", () => {
-    clearHistory();
-    storageListener({ key, newValue: stored });
-    selectCharacter("sasha");
-    assert.deepEqual(read().history, []);
-    assert.equal(read().name, "Игрок");
-  });
-
-  await t.test("storage failures are reported and a later save can recover", () => {
-    failWrites = true;
-    selectCharacter("ren");
-    assert.equal(hasStorageError(), true);
-    failWrites = false;
-    saveProfile({ name: "Сосед", character: "ren", notifications: true, reducedMotion: false });
-    assert.equal(hasStorageError(), false);
-    assert.equal(read().character, "ren");
-    assert.deepEqual(read().history, []);
-  });
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: key => values.get(key) ?? null, removeItem: key => values.delete(key),
+  } });
+  t.after(() => { if (previous) Object.defineProperty(globalThis, "localStorage", previous); else delete globalThis.localStorage; });
+  let available = false;
+  const requests = [];
+  assert.equal(await refreshProfile(), false);
+  assert.equal(values.size, 1);
+  available = true;
+  assert.equal(await refreshProfile(), true);
+  assert.equal(values.size, 0);
+  assert.deepEqual(requests[0], requests[1]);
+  assert.deepEqual(requests[1].profile.history, [legacy]);
+  assert.equal(await saveProfile({ character: "ren" }), true);
+  assert.equal(await saveGameSettings({ volume: 0 }), true);
+  assert.deepEqual(requests.slice(2), [
+    { action: "preferences", values: { character: "ren" } }, { action: "preferences", values: { volume: 0 } },
+  ]);
 });

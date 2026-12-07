@@ -52,6 +52,6 @@ export function LogTab({ log, rows, openGame }: { log: LogEvent[]; rows: Row[]; 
           </li>;
         })}</ol>}
     </div>
-    <p className="text-xs text-muted">Хранятся последние 300 событий с момента запуска сервера.</p>
+    <p className="text-xs text-muted">Показаны последние 300 событий из PostgreSQL.</p>
   </section>;
 }

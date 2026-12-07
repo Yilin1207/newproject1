@@ -7,17 +7,17 @@ import CharacterSelect from "@/components/CharacterSelect";
 import Neighborhood from "@/components/Neighborhood";
 import { Avatar, Icon, Notice, SectionTitle } from "@/components/ui";
 import {
-  changeRoom,
+  setRoomReady,
+  resetRoom,
+  startRoom,
   characters,
   createRoom,
-  finishDemo,
-  hasStorageError,
+  refreshProfile,
   leaveRoom,
   selectCharacter,
   useDemo,
   useDemoReady,
 } from "@/lib/demo-store";
-import { getOutcome, type GameState } from "@/game/model";
 import "./lobby.css";
 
 const DistrictGame = dynamic(() => import("@/game/Game"), {
@@ -43,7 +43,7 @@ export default function LobbyPage() {
   }, [room?.code, room?.phase]);
   const [notice, setNotice] = useState("");
   const [confirmLeave, setConfirmLeave] = useState(false);
-  const [gameOpen, setGameOpen] = useState(false);
+  const [openMatchId, setOpenMatchId] = useState<string | null>(null);
   const leaveButton = useRef<HTMLButtonElement>(null);
   const cancelLeaveButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -68,39 +68,22 @@ export default function LobbyPage() {
     : 0;
   return (
     <div className="lobby-page">
-      {room && (gameOpen || room.phase === "preparing") && (
+      {room?.matchId && (openMatchId === room.matchId || room.phase === "preparing") && (
         <DistrictGame
+          key={room.matchId}
+          soloMatchId={room.matchId}
+          onSoloReplay={startRoom}
           character={demo.character}
           name={demo.name}
           reducedMotion={demo.reducedMotion}
           hints={demo.notifications}
-          onExit={() => {
-            setGameOpen(false);
-            changeRoom({
-              phase: "lobby",
-              ready: false,
-              supplies: false,
-              bridge: false,
-              power: null,
-            });
+          onExit={async () => {
+            if (!await resetRoom()) throw new Error("Не удалось вернуться в лобби. Повторите действие.");
+            setOpenMatchId(null);
           }}
-          onComplete={(game: GameState) => {
-            setGameOpen(true);
-            changeRoom({
-              phase: "preparing",
-              supplies: game.delivered.length === 3,
-              bridge: game.bridge,
-              power: game.power,
-            });
-            const outcome = getOutcome(game);
-            finishDemo({
-              title: outcome.title,
-              personalComplete: outcome.personalComplete,
-              character: game.character,
-              durationSeconds: Math.round(game.elapsed + game.stormElapsed),
-              suppliesCount: outcome.suppliesCount,
-            });
-            return !hasStorageError();
+          onComplete={async (_game, matchId) => {
+            setOpenMatchId(matchId ?? room.matchId);
+            return refreshProfile();
           }}
         />
       )}
@@ -164,18 +147,13 @@ export default function LobbyPage() {
               <button
                 type="button"
                 disabled={!ready}
-                onClick={() => {
-                  createRoom();
-                  setNotice(hasStorageError()
-                    ? "Комната создана, но браузер запретил сохранение. Прогресс доступен только в этой вкладке."
-                    : "");
-                }}
+                onClick={() => void createRoom()}
                 className="button-primary lobby-create-button"
               >
                 Создать комнату <Icon name="arrow" />
               </button>
               <p className="lobby-entry-help">
-                {ready ? "Без регистрации · Прогресс в этом браузере" : "Загружаем игру…"}
+                {ready ? "Без регистрации · Прогресс в гостевом профиле" : "Загружаем игру…"}
               </p>
             </div>
           </section>
@@ -204,7 +182,7 @@ export default function LobbyPage() {
               </span>
               <div>
                 <p className="text-[10px] tracking-widest text-muted uppercase">
-                  Локальная комната
+                  Одиночная комната
                 </p>
                 <p className="mt-1 font-mono text-lg font-semibold tracking-[.18em]">
                   {room.code}
@@ -237,8 +215,8 @@ export default function LobbyPage() {
               </p>
               <div className="mt-3 flex gap-3">
                 <button
-                  onClick={() => {
-                    leaveRoom();
+                  onClick={async () => {
+                    if (!await leaveRoom()) return;
                     setConfirmLeave(false);
                     setNotice("");
                   }}
@@ -268,10 +246,7 @@ export default function LobbyPage() {
             <div className="lobby-preparation-grid">
               <CharacterSelect
                 value={demo.character}
-                onChange={(id) => {
-                  selectCharacter(id);
-                  changeRoom({ ready: false });
-                }}
+                onChange={(id) => void selectCharacter(id)}
               />
               <div className="space-y-5">
                 <section className="card team-card lobby-team p-6">
@@ -302,7 +277,7 @@ export default function LobbyPage() {
                   </div>
                   <div className="mt-6 border-t border-line pt-5">
                     <button
-                      onClick={() => changeRoom({ ready: !room.ready })}
+                      onClick={() => void setRoomReady(!room.ready)}
                       aria-pressed={room.ready}
                       className="button-secondary w-full"
                     >
@@ -311,11 +286,7 @@ export default function LobbyPage() {
                     </button>
                     <button
                       disabled={!room.ready}
-                      onClick={() => {
-                        setGameOpen(true);
-                        changeRoom({ phase: "preparing" });
-                        setNotice("");
-                      }}
+                      onClick={() => { void startRoom().catch(() => {}); }}
                       className="button-primary mt-3 w-full"
                     >
                       Начать игру <Icon name="arrow" />
@@ -344,7 +315,7 @@ export default function LobbyPage() {
               <p className="text-sm text-muted">Открываем район…</p>
               <button
                 className="button-secondary mt-4"
-                onClick={() => changeRoom({ phase: "lobby", ready: false })}
+                onClick={() => void resetRoom()}
               >
                 Вернуться к выбору героя
               </button>
@@ -395,16 +366,7 @@ export default function LobbyPage() {
                 </div>
                 <div className="flex flex-wrap justify-center gap-3">
                   <button
-                    onClick={() => {
-                      changeRoom({
-                        phase: "lobby",
-                        ready: false,
-                        supplies: false,
-                        bridge: false,
-                        power: null,
-                      });
-                      setNotice("");
-                    }}
+                    onClick={() => void resetRoom()}
                     className="button-primary"
                   >
                     Сыграть ещё раз <Icon name="arrow" />
@@ -414,7 +376,7 @@ export default function LobbyPage() {
                   </Link>
                 </div>
                 <p className="mt-5 text-xs text-muted">
-                  Результат добавлен в локальную историю профиля.
+                  Результат сохранён в истории профиля.
                 </p>
               </div>
             </section>

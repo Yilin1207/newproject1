@@ -85,7 +85,7 @@ export function ControlTab({ maintenance, rows, players, busy, perform }: Props)
           <dt><kbd className="rounded-md border border-line bg-white px-2 py-0.5 font-mono text-xs shadow-sm">{key}</kbd></dt><dd className="text-muted">{text}</dd>
         </div>)}
       </dl>
-      <p className="mt-4 text-xs text-muted">Данные на сервере хранятся в памяти и сбрасываются при его перезапуске.</p>
+      <p className="mt-4 text-xs text-muted">PostgreSQL хранит комнаты, участников, ход партий, результаты и журнал событий.</p>
     </Card>
   </div>;
 }

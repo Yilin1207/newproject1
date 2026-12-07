@@ -3,9 +3,9 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { characters, saveCoopResult, useDemo } from "@/lib/demo-store";
+import { characters, refreshProfile, useDemo, useDemoReady } from "@/lib/demo-store";
 import type { GameAction, RoomView } from "@/lib/coop-types";
-import type { GameState, Vec3 } from "@/game/model";
+import type { Vec3 } from "@/game/model";
 
 const Game = dynamic(() => import("@/game/Game"), { ssr: false });
 const storageKey = "district.coop.session";
@@ -29,6 +29,7 @@ function remember(ticket: Ticket | null) {
 }
 export default function CoopPage() {
   const profile = useDemo();
+  const ready = useDemoReady();
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const [view, setView] = useState<RoomView | null>(null);
   const [code, setCode] = useState("");
@@ -105,7 +106,7 @@ export default function CoopPage() {
   }, []);
   if (view?.started && ticket) return <Game character={view.game.character} name={profile.name} hints={profile.notifications}
     reducedMotion={profile.reducedMotion} coop={{ view, move, act, error }} onExit={leave}
-    onComplete={(game: GameState) => saveCoopResult(view.matchId, game)} />;
+    onComplete={refreshProfile} />;
   return <section className="card mx-auto max-w-xl p-7">
     <h1 className="text-2xl font-semibold">Игра вдвоём</h1>
     {error && <p role="alert" className="my-3">{error}</p>}
@@ -117,11 +118,11 @@ export default function CoopPage() {
     </> : <>
       <p className="my-4">Выберите героя в профиле, создайте комнату и передайте код другу. Оба игрока должны открыть один сервер.</p>
       <p className="mb-4">{profile.name} · {characters.find(c => c.id === profile.character)?.name}</p>
-      <button disabled={busy} className="button-primary" onClick={() => enter("create")}>Создать комнату на двоих</button>
+      <button disabled={busy || !ready} className="button-primary" onClick={() => enter("create")}>Создать комнату на двоих</button>
       <form className="mt-6" onSubmit={e => { e.preventDefault(); void enter("join"); }}>
         <label htmlFor="coop-code">Код комнаты друга</label>
         <input id="coop-code" className="field my-2" value={code} maxLength={6} pattern="[A-F0-9]{6}" required onChange={e => setCode(e.target.value.toUpperCase())} />
-        <button disabled={busy} className="button-secondary">Присоединиться</button>
+        <button disabled={busy || !ready} className="button-secondary">Присоединиться</button>
       </form>
     </>}
     <Link className="block mt-6 underline" href="/lobby">В лобби</Link>

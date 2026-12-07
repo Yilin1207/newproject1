@@ -1,8 +1,8 @@
-﻿"use client";
+"use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { characters, useDemo } from "@/lib/demo-store";
+import { characters, refreshProfile, useDemo, useProfileError } from "@/lib/demo-store";
 import { Avatar, Icon, type IconName } from "./ui";
 import FriendsPanel from "./FriendsPanel";
 
@@ -14,6 +14,7 @@ const navigation: { href: string; label: string; icon: IconName }[] = [
 export default function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const demo = useDemo();
+  const profileError = useProfileError();
   const [rulesOpen, setRulesOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -80,6 +81,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
       <main id="main" className="site-main" tabIndex={-1}>
+        {profileError && <div className="card mb-4 p-4" role="alert">
+          {profileError} <button className="underline" onClick={() => void refreshProfile()}>Обновить профиль</button>
+        </div>}
         {children}
       </main>
       <footer className="site-footer">
@@ -154,7 +158,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </div>
         <p className="my-5 text-xs leading-5 text-muted">
           На подготовку — 10 минут. Для игры вдвоём войдите в одну комнату по коду. Результаты
-          сохраняются в этом браузере.
+          сохраняются в вашем профиле.
         </p>
         <button
           onClick={() => setRulesOpen(false)}

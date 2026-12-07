@@ -75,7 +75,7 @@ export function ResultsTab({ results }: { results: Result[] }) {
             <b className="text-right tabular-nums">{count(score)}</b>
           </li>)}
         </ul>
-        <p className="mt-3 text-xs text-muted">Хранятся последние 100 партий с момента запуска сервера.</p>
+        <p className="mt-3 text-xs text-muted">Показаны последние 100 завершённых партий из PostgreSQL.</p>
       </Card>
     </div>
 
