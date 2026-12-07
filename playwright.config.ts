@@ -5,7 +5,7 @@ export default defineConfig({
   outputDir: "./artifacts/browser-tests",
   workers: 1,
   use: {
-    baseURL: "http://127.0.0.1:3000",
+    baseURL: "http://127.0.0.1:3217",
     channel: "chrome",
     screenshot: "only-on-failure",
   },
@@ -14,9 +14,9 @@ export default defineConfig({
     { name: "touch", use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
   ],
   webServer: {
-    command: "npm run dev -- --port 3000",
-    url: "http://127.0.0.1:3000/lobby",
-    reuseExistingServer: !process.env.CI,
+    command: "npm start -- --hostname 127.0.0.1 --port 3217",
+    url: "http://127.0.0.1:3217/lobby",
+    reuseExistingServer: false,
     timeout: 120_000,
   },
 });

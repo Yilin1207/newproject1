@@ -1,12 +1,6 @@
-import { roomCommand, RoomError } from "@/lib/coop-server";
+import { roomCommand } from "@/lib/coop-server";
+import { gameRequest } from "@/lib/game-route";
 
-export async function POST(request: Request) {
-  const body = await request.json().catch(() => null);
-  if (!body || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "Неверный запрос." }, { status: 400 });
-  try {
-    return Response.json(roomCommand(body, request.headers.get("authorization")?.replace(/^Bearer /, "") ?? ""));
-  } catch (error) {
-    if (error instanceof RoomError) return Response.json({ error: error.message }, { status: error.status });
-    throw error;
-  }
+export function POST(request: Request) {
+  return gameRequest(request, roomCommand, ["create", "join"]);
 }

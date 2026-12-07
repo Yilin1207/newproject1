@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { adminOverview, cleanupRooms, closeMany, closeRoom, closeSolo, forceStorm, kickPlayer, RoomError, sendMessage, setMaintenance } from "@/lib/coop-server";
+import { adminOverview, cleanupRooms, closeMany, closeRoom, closeSolo, forceStorm, kickPlayer, sendMessage, setMaintenance } from "@/lib/coop-server";
+import { gameError } from "@/lib/game-route";
 
 function authorized(request: Request) {
   const secret = process.env.DISTRICT_ADMIN_KEY;
@@ -10,12 +11,12 @@ function authorized(request: Request) {
     return Response.json({ error: "Неверный ключ администратора." }, { status: 401 });
   }
 }
-function run(action: () => unknown) {
+async function run(action: () => unknown) {
   try {
-    return Response.json({ ok: true, result: action() ?? null });
+    const result = await action() ?? null;
+    return Response.json({ ok: true, result });
   } catch (error) {
-    if (error instanceof RoomError) return Response.json({ error: error.message }, { status: error.status });
-    throw error;
+    return gameError(error);
   }
 }
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
@@ -41,7 +42,13 @@ function closeSelected(body: Record<string, unknown>) {
 }
 
 export async function GET(request: Request) {
-  return authorized(request) ?? Response.json(adminOverview(), { headers: { "Cache-Control": "no-store" } });
+  const denied = authorized(request);
+  if (denied) return denied;
+  try {
+    return Response.json(await adminOverview(), { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    return gameError(error);
+  }
 }
 
 export async function DELETE(request: Request) {
@@ -69,7 +76,7 @@ export async function POST(request: Request) {
     case "cleanup": {
       const minutes = Number(body.idleMinutes ?? 5);
       if (!Number.isFinite(minutes) || minutes < 1 || minutes > 60) return Response.json({ error: "Укажите от 1 до 60 минут." }, { status: 400 });
-      return run(() => ({ closed: cleanupRooms(minutes) }));
+      return run(async () => ({ closed: await cleanupRooms(minutes) }));
     }
     case "end-solo":
       if (!text(body.id)) return Response.json({ error: "Укажите игру." }, { status: 400 });
