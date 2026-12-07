@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Avatar, Icon, Notice, SectionTitle } from "@/components/ui";
 import Achievements from "@/components/Achievements";
 import FriendsPanel from "@/components/FriendsPanel";
@@ -10,7 +10,8 @@ import { EXAMPLE_HISTORY } from "@/lib/example-history";
 import {
   characters,
   clearHistory,
-  hasStorageError,
+  useDemoReady,
+  refreshProfile,
   saveProfile,
   useDemo,
   type DemoState,
@@ -24,10 +25,14 @@ function ProfileForm({
   profile: DemoState;
   onSaved: (message: string) => void;
 }) {
-  const [name, setName] = useState(profile.name);
-  const [character, setCharacter] = useState(profile.character);
-  const [notifications, setNotifications] = useState(profile.notifications);
-  const [reducedMotion, setReducedMotion] = useState(profile.reducedMotion);
+  type Preferences = Pick<DemoState, "name" | "character" | "notifications" | "reducedMotion">;
+  const [draft, setDraft] = useState<Partial<Preferences>>({});
+  const [saving, setSaving] = useState(false);
+  const { name, character, notifications, reducedMotion } = { ...profile, ...draft };
+  function edit(values: Partial<Preferences>) {
+    setDraft(current => ({ ...current, ...values }));
+    onSaved("");
+  }
   const [error, setError] = useState("");
   const dirty =
     name !== profile.name ||
@@ -35,19 +40,25 @@ function ProfileForm({
     notifications !== profile.notifications ||
     reducedMotion !== profile.reducedMotion;
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
     if (name.trim().length < 2) {
       setError("Введите имя от 2 до 24 символов.");
       return;
     }
-    saveProfile({ name: name.trim(), character, notifications, reducedMotion });
+    setSaving(true);
+    const submitted = draft;
+    const ok = await saveProfile({
+      ...(name.trim() !== profile.name ? { name: name.trim() } : {}),
+      ...(character !== profile.character ? { character } : {}),
+      ...(notifications !== profile.notifications ? { notifications } : {}),
+      ...(reducedMotion !== profile.reducedMotion ? { reducedMotion } : {}),
+    });
+    setSaving(false);
+    if (!ok) return;
+    setDraft(current => current === submitted ? {} : current);
     setError("");
-    onSaved(
-      hasStorageError()
-        ? "Изменения применены, но браузер запретил их сохранение на устройстве."
-        : "Профиль сохранён.",
-    );
+    onSaved("Профиль сохранён.");
   }
 
   return (
@@ -68,8 +79,7 @@ function ProfileForm({
           id="profile-name"
           value={name}
           onChange={(e) => {
-            setName(e.target.value);
-            onSaved("");
+            edit({ name: e.target.value });
             setError("");
           }}
           minLength={2}
@@ -99,8 +109,7 @@ function ProfileForm({
                 value={c.id}
                 checked={character === c.id}
                 onChange={() => {
-                  setCharacter(c.id);
-                  onSaved("");
+                  edit({ character: c.id });
                 }}
               />
               <Avatar character={c.id} />
@@ -120,8 +129,7 @@ function ProfileForm({
             type="checkbox"
             checked={notifications}
             onChange={(e) => {
-              setNotifications(e.target.checked);
-              onSaved("");
+              edit({ notifications: e.target.checked });
             }}
             className="profile-preference-switch"
           />
@@ -135,8 +143,7 @@ function ProfileForm({
             type="checkbox"
             checked={reducedMotion}
             onChange={(e) => {
-              setReducedMotion(e.target.checked);
-              onSaved("");
+              edit({ reducedMotion: e.target.checked });
             }}
             className="profile-preference-switch"
           />
@@ -147,7 +154,7 @@ function ProfileForm({
           <span aria-hidden="true" />
           {dirty ? "Есть несохранённые изменения" : "Всё сохранено"}
         </span>
-        <button type="submit" disabled={!dirty} className="button-primary">
+        <button type="submit" disabled={!dirty || saving} className="button-primary">
           Сохранить <Icon name="check" />
         </button>
       </div>
@@ -157,6 +164,8 @@ function ProfileForm({
 
 export default function ProfilePage() {
   const demo = useDemo();
+  const ready = useDemoReady();
+  useEffect(() => { if (ready) void refreshProfile(); }, [ready]);
   const [confirmClear, setConfirmClear] = useState(false);
   const [savedMessage, setSavedMessage] = useState("");
   const [filter, setFilter] = useState<"all" | "best" | "personal">("all");
@@ -174,6 +183,7 @@ export default function ProfilePage() {
         : true,
   );
 
+  if (!ready) return <p role="status">Загружаем профиль…</p>;
   return (
     <div className="profile-page">
       <div className="profile-intro">
@@ -182,7 +192,7 @@ export default function ProfilePage() {
         </SectionTitle>
         <div className="profile-local-note">
           <Icon name="user" className="h-4 w-4" />
-          <span>Ваш профиль на этом устройстве</span>
+          <span>Гостевой профиль</span>
         </div>
       </div>
       <div className="profile-overview">
@@ -206,13 +216,12 @@ export default function ProfilePage() {
           <Link href="/lobby" className="button-primary profile-return-link">
             Вернуться в район <Icon name="arrow" />
           </Link>
-          <p className="profile-storage-note">Статистика по последним 30 играм.<br />Данные хранятся только в этом браузере.</p>
+          <p className="profile-storage-note">Статистика по последним 30 играм.<br />Профиль сохранён на сервере. Для доступа нужен этот браузер.</p>
         </aside>
         <FriendsPanel />
         </div>
         <div className="profile-editor-column">
           <ProfileForm
-            key={JSON.stringify([demo.name, demo.character, demo.notifications, demo.reducedMotion])}
             profile={demo}
             onSaved={setSavedMessage}
           />
@@ -230,7 +239,7 @@ export default function ProfilePage() {
             <p className="mt-2 text-sm text-muted">
               {showingExamples
                 ? "Демо-истории: примеры прохождений с разными героями и концовками."
-                : "Ваши последние 30 завершённых игр в этом браузере."}
+                : "Ваши последние 30 завершённых игр."}
             </p>
           </div>
           {!showingExamples && history.length > 0 && (
@@ -290,18 +299,14 @@ export default function ProfilePage() {
         )}
         {confirmClear && !showingExamples && (
           <div className="mt-5 rounded-xl bg-[#f4efdf] p-4">
-            <p className="text-sm">Удалить все результаты из этого браузера?</p>
+            <p className="text-sm">Удалить все результаты из истории профиля?</p>
             <div className="mt-3 flex gap-3">
               <button
-                onClick={() => {
-                  clearHistory();
+                onClick={async () => {
+                  if (!await clearHistory()) return;
                   setConfirmClear(false);
                   setFilter("all");
-                  setSavedMessage(
-                    hasStorageError()
-                      ? "История очищена в этой вкладке, но браузер не сохранил изменение."
-                      : "История очищена.",
-                  );
+                  setSavedMessage("История очищена.");
                 }}
                 className="button-secondary"
               >

@@ -19,7 +19,7 @@ export default function PlayerStats({ history }: { history: Result[] }) {
     <section className="card mt-7 p-6 md:p-7" aria-labelledby="player-stats-title">
       <h2 id="player-stats-title" className="text-lg font-semibold">Ваш вклад в район</h2>
       <p className="mt-2 text-sm leading-6 text-muted">
-        По последним 30 завершённым играм в этом браузере.
+        По последним 30 завершённым играм в вашем профиле.
         {history.length === 0
           ? " Завершите первую историю, чтобы увидеть статистику."
           : " Подробности старых игр могут быть недоступны."}

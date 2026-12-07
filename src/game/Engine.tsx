@@ -18,6 +18,7 @@ export type Controls = {
 };
 export type EngineProps = {
   partner?: import("@/lib/coop-types").Participant;
+  initialPosition?: Vec3 | null;
   game: GameState; controls: MutableRefObject<Controls>; active: boolean;
   quality: "high" | "low"; reducedMotion: boolean;
   playerPosition: Vec3; throwOrigin?: { id: string; position: Vec3 };
@@ -39,13 +40,13 @@ function Ready({ onReady }: { onReady: () => void }) {
   return null;
 }
 
-type PlayerProps = Pick<EngineProps, "controls" | "active" | "onPosition"> & {
+type PlayerProps = Pick<EngineProps, "controls" | "active" | "onPosition" | "initialPosition"> & {
   character: CharacterId;
   heldKind?: ItemKind;
   finished: boolean;
 };
 
-const Player = memo(function Player({ character, heldKind, finished, controls, active, onPosition }: PlayerProps) {
+const Player = memo(function Player({ character, heldKind, finished, controls, active, onPosition, initialPosition }: PlayerProps) {
   const body = useRef<RapierRigidBody>(null);
   const inputRef = useRef(controls.current);
   const visual = useRef<THREE.Group>(null);
@@ -127,7 +128,10 @@ const Player = memo(function Player({ character, heldKind, finished, controls, a
   });
 
   const color = { mira: "#7ca98b", sasha: "#c98264", ren: "#9284ba", tim: "#c6a452" }[character];
-  return <RigidBody ref={body} position={[SPAWN[0], 1, SPAWN[2]]} colliders={false} enabledRotations={[false,false,false]} linearDamping={0} friction={0} restitution={0} canSleep={false} ccd>
+  const spawn: [number, number, number] = initialPosition
+    ? [initialPosition.x, initialPosition.y + 0.75, initialPosition.z]
+    : [SPAWN[0], 1, SPAWN[2]];
+  return <RigidBody ref={body} position={spawn} colliders={false} enabledRotations={[false,false,false]} linearDamping={0} friction={0} restitution={0} canSleep={false} ccd>
     <CapsuleCollider args={[0.4, 0.34]} />
     <group ref={visual} position={[0,-0.74,0]} rotation={[0,Math.PI-1.3,0]}>
       <AnimatedCharacter controls={controls} color={color} carrying={!!heldKind} />
@@ -236,7 +240,7 @@ const Engine = memo(function Engine(props: EngineProps) {
       </group>}
       <Physics gravity={[0,-17,0]} timeStep={1/60} paused={!active}>
         <Collisions />
-        <Player character={game.character} heldKind={heldKind} finished={game.phase==="finished"} controls={controls} active={active} onPosition={onPosition} />
+        <Player character={game.character} heldKind={heldKind} finished={game.phase==="finished"} initialPosition={props.initialPosition} controls={controls} active={active} onPosition={onPosition} />
       </Physics>
       {game.items.filter(i=>i.status==="ground").map(item=><Pickup key={item.id} item={item} highlighted={Math.hypot(item.position.x-playerPosition.x,item.position.z-playerPosition.z)<3} reducedMotion={reducedMotion} launchFrom={throwOrigin?.id===item.id ? throwOrigin.position : undefined} />)}
       {game.items.filter(i=>i.status==="delivered").map((item,index)=><group key={item.id} position={[-15.3+index*.9,.08,-5.3]} scale={.8}><ItemVisual kind={item.kind}/></group>)}

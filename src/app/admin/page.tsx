@@ -89,7 +89,7 @@ export default function AdminPage() {
       return true;
     } catch (e) {
       const failure = e as Failure;
-      if (failure.status === 401 || failure.status === 503) logout(failure.message);
+      if (failure.status === 401) logout(failure.message);
       else { setOffline(true); setError(failure.message || "Нет связи с сервером."); }
       return false;
     }
@@ -104,9 +104,16 @@ export default function AdminPage() {
       if (cancelled) return;
       accept(data, true);
       setKey(stored);
-    }, () => remember(null));
+    }, (failure: Failure) => {
+      if (cancelled) return;
+      if (failure.status === 401) logout(failure.message);
+      else {
+        setKey(stored);
+        setError(failure.message || "Не удалось загрузить данные. Повторите вход.");
+      }
+    });
     return () => { cancelled = true; };
-  }, [accept]);
+  }, [accept, logout]);
 
   useEffect(() => {
     if (!refresh || !signedIn || !key) return;

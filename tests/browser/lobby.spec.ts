@@ -4,7 +4,7 @@ async function createRoom(page: Page, touch: boolean) {
   const create = page.getByRole("button", { name: "Создать комнату" });
   if (touch) await create.tap();
   else await create.click();
-  await expect(page.getByText("Локальная комната", { exact: true })).toBeVisible();
+  await expect(page.getByText("Одиночная комната", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Я готов", exact: true })).toBeVisible();
   await expect(create).toHaveCount(0);
 }
@@ -19,11 +19,12 @@ test("create room responds on loopback URL and survives reload", async ({ page, 
   });
   await page.goto("/lobby");
   await createRoom(page, !!isMobile);
-  const roomCode = await page.evaluate(() => JSON.parse(localStorage.getItem("nash-rayon.frontend.v1")!).room.code);
+  const roomCode = await page.locator(".lobby-room-bar .font-mono").innerText();
   expect(roomCode).toMatch(/^[A-Z0-9]{6}$/);
   await expect(page.getByRole("button", { name: "Начать игру", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Я готов", exact: true }).click();
   await expect(page.getByRole("button", { name: "Начать игру", exact: true })).toBeEnabled();
+  await page.evaluate(() => localStorage.clear());
   await page.reload();
   await expect(page.getByText(roomCode, { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Начать игру", exact: true })).toBeEnabled();
@@ -36,7 +37,8 @@ test("room remains usable when browser storage is blocked", async ({ page, isMob
   });
   await page.goto("/lobby");
   await createRoom(page, !!isMobile);
-  await expect(page.getByText("Комната создана, но браузер запретил сохранение.", { exact: false })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Я готов", exact: true })).toBeVisible();
 });
 
 test("create button waits for the client before accepting input", async ({ page, isMobile }) => {
@@ -54,4 +56,38 @@ test("create button waits for the client before accepting input", async ({ page,
     releaseScripts();
   }
   await createRoom(page, !!isMobile);
+});
+
+test("legacy results import once and a failed profile save keeps the edit for retry", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("legacy-seeded")) return;
+    sessionStorage.setItem("legacy-seeded", "1");
+    localStorage.setItem("nash-rayon.frontend.v1", JSON.stringify({
+      name: "Старый сосед", character: "ren", notifications: false, reducedMotion: true,
+      history: [{ id: "previous-game", date: "2026-11-01T12:00:00Z", title: "Старая история", score: 2, power: "shop" }],
+    }));
+  });
+  await page.goto("/profile");
+  const name = page.getByLabel("Как вас называть?");
+  await expect(name).toHaveValue("Старый сосед");
+  await page.getByRole("button", { name: /^Мои игры/ }).click();
+  await expect(page.getByRole("heading", { name: "Старая история" })).toBeVisible();
+  await name.fill("Новый сосед");
+  await page.route("**/api/profile", async route => {
+    if (route.request().method() === "POST") await route.fulfill({ status: 503, json: { error: "Не удалось сохранить изменения." } });
+    else await route.continue();
+  });
+  await page.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Не удалось сохранить изменения");
+  await expect(name).toHaveValue("Новый сосед");
+  await page.unroute("**/api/profile");
+  await page.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await expect(page.getByText("Профиль сохранён.", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(name).toHaveValue("Новый сосед");
+  await page.getByRole("button", { name: /^Мои игры/ }).click();
+  await expect(page.getByRole("heading", { name: "Старая история" })).toHaveCount(1);
+  await page.getByRole("button", { name: "Очистить историю" }).click();
+  await page.getByRole("button", { name: "Удалить результаты" }).click();
+  await expect(page.getByRole("heading", { name: "Старая история" })).toHaveCount(0);
 });

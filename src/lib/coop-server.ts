@@ -1,212 +1,98 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { advanceGame, beginStorm, createGame, getOutcome, interact, throwItem, PREPARATION_SECONDS, SPAWN, STORM_SECONDS, toVec3, WORLD_BOUNDS, type CharacterId, type GamePhase, type Power, type Vec3 } from "../game/model";
-import type { AdminEvent, Participant, RoomView } from "./coop-types";
+import type { PoolClient } from "pg";
+import { advanceGame, beginStorm, getOutcome, interact, throwItem } from "../game/model";
+import type { RoomView } from "./coop-types";
+import { countGame, loadHistory, record, sample } from "./db";
+import { addMatch, addMember, admission, close, identity, isUuid, ITEM_LABELS, members, RoomError, settle, vector, type Match, type Member } from "./game-storage";
+import { transaction } from "./postgres";
 
-type Player = Participant & { token: string; id: string; joined: number };
-type Room = { code: string; matchId: string; players: Player[]; started: boolean; game: ReturnType<typeof createGame>; tick: number; seen: number; created: number; recorded?: boolean };
-/** A single-player game runs in the browser and reports its progress here so administrators can see it. */
-type Solo = {
-  id: string; token: string; name: string; character: CharacterId; created: number; seen: number; closed: boolean;
-  phase: GamePhase; elapsed: number; stormElapsed: number; delivered: number; bridge: boolean; power: Power; carried: string | null;
-  /** An administrator message waiting for the player's next progress report. */
-  notice: string | null; recorded: boolean;
-};
-/** One point of the online chart on the dashboard. */
-type Sample = { at: number; players: number; rooms: number; solos: number };
-/** A finished game, kept for the dashboard's results history. */
-export type GameResult = { at: number; mode: "solo" | "coop"; label: string; names: string[]; score: number; seconds: number };
-type AdminState = {
-  maintenance: string | null; log: AdminEvent[]; kicked: Set<string>;
-  since: number; samples: Sample[]; results: GameResult[]; peak: { players: number; at: number }; totals: { solo: number; rooms: number };
-};
-const shared = globalThis as typeof globalThis & { districtRooms?: Map<string, Room>; districtAdmin?: AdminState; districtSolos?: Map<string, Solo> };
-const rooms = shared.districtRooms ??= new Map<string, Room>();
-const solos = shared.districtSolos ??= new Map<string, Solo>();
-const SOLO_IDLE_MS = 45_000;
-const admin = shared.districtAdmin ??= { maintenance: null, log: [], kicked: new Set() } as unknown as AdminState;
-// State kept across dev reloads may predate these fields.
-admin.kicked ??= new Set();
-admin.since ??= Date.now();
-admin.samples ??= [];
-admin.results ??= [];
-admin.peak ??= { players: 0, at: Date.now() };
-admin.totals ??= { solo: 0, rooms: 0 };
-const IDLE_MS = 20 * 60_000;
-const SAMPLE_MS = 15_000;
-const SAMPLE_LIMIT = 240; // one hour of history
-const LOG_LIMIT = 300;
-const RESULT_LIMIT = 100;
-const MESSAGE_LIMIT = 140;
+export { RoomError };
+export { soloCommand } from "./solo-server";
+type RoomRef = { code: string; matchId: string };
+const idleRoom = (room: Match) => Date.now() - room.last_seen.getTime() > 20 * 60_000;
 
-export class RoomError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+async function find(client: PoolClient, code: string, matchId?: string) {
+  const { rows: [room] } = await client.query<Match>("SELECT * FROM game_matches WHERE code=$1 AND closed_at IS NULL FOR UPDATE", [code]);
+  if (!room || idleRoom(room) || (matchId !== undefined && matchId !== room.id)) return undefined;
+  return room;
 }
-function record(kind: AdminEvent["kind"], text: string, code?: string) {
-  admin.log = [...admin.log, { at: Date.now(), kind, text, code }].slice(-LOG_LIMIT);
-}
-function online() {
-  let players = 0;
-  for (const room of rooms.values()) players += room.players.length;
-  let active = 0;
-  for (const solo of solos.values()) if (!solo.closed) active++;
-  return { players: players + active, rooms: rooms.size, solos: active };
-}
-/** Samples who is online at most every 15 seconds; runs whenever players or administrators reach the server. */
-function sample(force = false) {
-  const now = Date.now();
-  const current = online();
-  if (current.players > admin.peak.players) admin.peak = { players: current.players, at: now };
-  const last = admin.samples.at(-1);
-  if (!force && last && now - last.at < SAMPLE_MS) return;
-  admin.samples = [...admin.samples, { at: now, ...current }].slice(-SAMPLE_LIMIT);
-}
-function saveResult(result: Omit<GameResult, "at">) {
-  admin.results = [...admin.results, { at: Date.now(), ...result }].slice(-RESULT_LIMIT);
-}
-/** Records a room's result once, the first time the server sees it finished. */
-function settle(room: Room) {
-  if (room.recorded || !room.started || room.game.phase !== "finished") return;
-  room.recorded = true;
-  saveResult({
-    mode: "coop", label: room.code, names: room.players.map(p => p.name), score: getOutcome(room.game).score,
-    seconds: Math.round((Date.now() - room.created) / 1000),
-  });
-}
-function prune() {
-  for (const room of rooms.values()) {
-    if (Date.now() - room.seen > IDLE_MS) {
-      rooms.delete(room.code);
-      record("expired", `Комната ${room.code} удалена после 20 минут без активности.`, room.code);
-    }
-  }
-  sample();
-}
-function advance(room: Room) {
-  const now = Date.now();
-  if (room.started) room.game = advanceGame(room.game, Math.max(0, now - room.tick) / 1000);
-  room.tick = now;
-  settle(room);
-}
-function snapshot(room: Room, player: Player): RoomView {
-  const partner = room.players.find((p) => p !== player);
-  return {
-    code: room.code, matchId: room.matchId, started: room.started,
-    game: { ...room.game, character: player.character, carried: player.carried },
-    partner: partner && { name: partner.name, character: partner.character, position: partner.position, carried: partner.carried },
-  };
-}
-function vector(value: unknown): value is Vec3 {
-  if (!value || typeof value !== "object") return false;
-  const v = value as Vec3;
-  return [v.x, v.y, v.z].every(n => Number.isFinite(n) && Math.abs(n) <= WORLD_BOUNDS + 3);
-}
-const isHero = (value: unknown): value is CharacterId => value === "mira" || value === "sasha" || value === "ren" || value === "tim";
-const ITEM_LABELS: Record<string, string> = Object.fromEntries(createGame().items.map(item => [item.id, item.label]));
-
-/** Browser tabs report every few seconds; a silent tab (closed, offline) disappears from the dashboard. */
-function pruneSolos() {
-  for (const solo of solos.values()) {
-    if (Date.now() - solo.seen > SOLO_IDLE_MS) {
-      solos.delete(solo.id);
-      if (!solo.closed) record("leave", `${solo.name} больше не на связи: одиночная игра скрыта.`);
-    }
-  }
-  sample();
-}
-const soloScore = (solo: Solo) => Number(solo.delivered === 3) + Number(solo.bridge) + Number(solo.power === "shelter");
-
-/** Single-player presence: `start` registers a game, `update` reports progress, `end` removes it. */
-export function soloCommand(body: Record<string, unknown>, token: string) {
-  pruneSolos();
-  if (body.action === "start") {
-    const name = typeof body.name === "string" ? body.name.trim().slice(0, 24) : "";
-    if (!name || !isHero(body.character)) throw new RoomError("Проверьте имя и героя.", 400);
-    if (solos.size >= 1000) throw new RoomError("Сервер перегружен.", 503);
-    const now = Date.now();
-    const solo: Solo = {
-      id: randomUUID(), token: randomUUID(), name, character: body.character, created: now, seen: now, closed: false,
-      phase: "preparing", elapsed: 0, stormElapsed: 0, delivered: 0, bridge: false, power: null, carried: null,
-      notice: null, recorded: false,
-    };
-    solos.set(solo.id, solo);
-    admin.totals.solo++;
-    sample(true);
-    record("create", `${name} начинает одиночную игру.`);
-    return { id: solo.id, token: solo.token };
-  }
-  const solo = typeof body.id === "string" ? solos.get(body.id) : undefined;
-  if (!solo || solo.token !== token) throw new RoomError("Игра не найдена.", 404);
-  if (solo.closed) {
-    solos.delete(solo.id);
-    throw new RoomError("Администратор завершил вашу игру.", 410);
-  }
-  if (body.action === "end") {
-    solos.delete(solo.id);
-    record("leave", `${solo.name} завершает одиночную игру.`);
-    return { ok: true };
-  }
-  if (body.action !== "update") throw new RoomError("Неизвестное действие.", 400);
-  const number = (value: unknown, max: number) => typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(0, value)) : 0;
-  if (body.phase === "preparing" || body.phase === "storm" || body.phase === "finished") solo.phase = body.phase;
-  solo.elapsed = number(body.elapsed, PREPARATION_SECONDS);
-  solo.stormElapsed = number(body.stormElapsed, STORM_SECONDS);
-  solo.delivered = Math.round(number(body.delivered, 3));
-  solo.bridge = body.bridge === true;
-  solo.power = body.power === "shelter" || body.power === "shop" ? body.power : null;
-  solo.carried = typeof body.carried === "string" && body.carried in ITEM_LABELS ? body.carried : null;
-  solo.seen = Date.now();
-  return acknowledge(solo);
-}
-/** Records a finished single-player game once and hands over a pending administrator message. */
-function acknowledge(solo: Solo) {
-  if (solo.phase === "finished" && !solo.recorded) {
-    solo.recorded = true;
-    saveResult({ mode: "solo", label: "Одиночная", names: [solo.name], score: soloScore(solo), seconds: Math.round((solo.seen - solo.created) / 1000) });
-  }
-  const notice = solo.notice;
-  solo.notice = null;
-  return notice ? { ok: true, notice } : { ok: true };
+async function targetRoom(client: PoolClient, target: RoomRef) {
+  const room = await find(client, target.code, target.matchId);
+  if (!room) throw new RoomError("Комната уже закрыта.", 404);
+  return room;
 }
 
-export function roomCommand(body: Record<string, unknown>, token: string) {
-  prune();
+function snapshot(room: Match, player: Member, players: Member[]): RoomView {
+  const partner = players.find(p => p.id !== player.id);
+  return { code: room.code!, matchId: room.id, started: room.started, position: player.position,
+    game: { ...room.world, character: player.character, carried: player.carried },
+    partner: partner && { name: partner.name, character: partner.character, position: partner.position, carried: partner.carried } };
+}
+async function advance(client: PoolClient, room: Match, players: Member[]) {
+  const now = new Date(Math.max(Date.now(), room.last_tick.getTime()));
+  if (room.started) room.world = advanceGame(room.world, (now.getTime() - room.last_tick.getTime()) / 1000);
+  room.last_tick = now;
+  await settle(client, room, players);
+}
+async function saveRoom(client: PoolClient, room: Match) {
+  await client.query("UPDATE game_matches SET started=$2, world=$3, last_tick=$4, last_seen=$5 WHERE id=$1",
+    [room.id, room.started, room.world, room.last_tick, room.last_seen]);
+}
+
+async function expire(client: PoolClient, room: Match, players: Member[]) {
+  await advance(client, room, players);
+  await saveRoom(client, room);
+  await close(client, room, "expired");
+  await record(client, "expired", `Комната ${room.code} удалена после 20 минут без активности.`, room.code!);
+}
+
+export async function roomCommand(client: PoolClient, body: Record<string, unknown>, token: string, owner?: string) {
   const { action } = body;
   const code = typeof body.code === "string" ? body.code.toUpperCase() : "";
-  let room = rooms.get(code);
-  if (action === "create" || action === "join") {
-    const name = typeof body.name === "string" ? body.name.trim().slice(0, 24) : "";
-    const character = body.character;
-    if (!name || !(character === "mira" || character === "sasha" || character === "ren" || character === "tim")) throw new RoomError("Проверьте имя и героя.", 400);
+  if ((action === "create" || action === "join") && owner) {
+    const { name, character } = identity(body);
+    let room: Match | undefined;
     if (action === "create") {
-      if (admin.maintenance !== null) throw new RoomError(admin.maintenance || "Сервер на обслуживании. Новые комнаты временно не создаются.", 503);
-      if (rooms.size >= 500) throw new RoomError("Все комнаты заняты.", 503);
-      let id: string;
-      do { id = randomBytes(3).toString("hex").toUpperCase(); } while (rooms.has(id));
-      const now = Date.now();
-      room = { code: id, matchId: randomUUID(), players: [], started: false, game: createGame(character), tick: now, seen: now, created: now };
-      rooms.set(id, room);
-      admin.totals.rooms++;
+      await admission(client, "coop");
+      const expired = await client.query<Match>(`SELECT * FROM game_matches WHERE mode='coop' AND closed_at IS NULL
+        AND last_seen < clock_timestamp() - interval '20 minutes' ORDER BY id FOR UPDATE SKIP LOCKED`);
+      for (const stale of expired.rows) await expire(client, stale, await members(client, stale.id));
+      do {
+        room = await addMatch(client, randomUUID(), randomBytes(3).toString("hex").toUpperCase(), character);
+      } while (!room);
+      await countGame(client, "coop");
+    } else {
+      room = await find(client, code);
     }
     if (!room) throw new RoomError("Комната не найдена.", 404);
-    if (room.started || room.players.length >= 2) throw new RoomError("В комнате уже два игрока.", 409);
-    const player: Player = { name, character, token: randomUUID(), id: randomUUID(), joined: Date.now(), position: toVec3(SPAWN), carried: null };
-    room.players.push(player);
-    room.started = room.players.length === 2;
-    room.tick = room.seen = Date.now();
-    record(action, action === "create" ? `${name} создаёт комнату ${room.code}.` : `${name} входит в комнату ${room.code}.`, room.code);
-    sample(true);
-    return { token: player.token, view: snapshot(room, player) };
+    const players = await members(client, room.id);
+    if (players.some(p => p.player_id === owner)) throw new RoomError("Вы уже участвуете в этой комнате.", 409);
+    if (room.started || players.length >= 2) throw new RoomError("В комнате уже два игрока.", 409);
+    const player = await addMember(client, room.id, owner, name, character);
+    players.push(player);
+    room.started = players.length === 2;
+    room.last_tick = room.last_seen = new Date();
+    await saveRoom(client, room);
+    await record(client, action, action === "create" ? `${name} создаёт комнату ${room.code}.` : `${name} входит в комнату ${room.code}.`, room.code!);
+    await sample(client, true);
+    return { token: player.token, view: snapshot(room, player, players) };
   }
-  if (admin.kicked.delete(token)) throw new RoomError("Администратор исключил вас из комнаты.", 403);
+  const room = await find(client, code);
   if (!room) throw new RoomError("Комната закрыта.", 404);
-  const player = room.players.find(p => p.token === token);
-  if (!player) throw new RoomError("Нет доступа к комнате.", 403);
-  advance(room);
-  room.seen = Date.now();
+  const players = await members(client, room.id);
+  const player = players.find(p => p.token === token);
+  if (!player) {
+    const kicked = isUuid(token) && (await client.query("SELECT 1 FROM game_members WHERE match_id=$1 AND token=$2 AND leave_reason='kick'", [room.id, token])).rowCount;
+    throw new RoomError(kicked ? "Администратор исключил вас из комнаты." : "Нет доступа к комнате.", 403);
+  }
+  await advance(client, room, players);
+  room.last_seen = new Date();
   if (action === "leave") {
-    room.players = room.players.filter(p => p !== player);
-    record("leave", `${player.name} покидает комнату ${code}.`, code);
-    if (room.game.phase !== "finished" || !room.players.length) rooms.delete(code);
+    await client.query("UPDATE game_members SET left_at=clock_timestamp(),leave_reason='leave' WHERE id=$1", [player.id]);
+    await saveRoom(client, room);
+    if (room.world.phase !== "finished" || players.length === 1) await close(client, room, "leave");
+    await record(client, "leave", `${player.name} покидает комнату ${code}.`, code);
+    await sample(client);
     return { ok: true };
   }
   if (body.position !== undefined) {
@@ -215,186 +101,197 @@ export function roomCommand(body: Record<string, unknown>, token: string) {
   }
   if (action !== "sync") {
     if (!room.started) throw new RoomError("Ожидаем второго игрока.", 409);
-    const current = { ...room.game, character: player.character, carried: player.carried };
-    if (action === "interact") room.game = interact(current, player.position);
-    else if (action === "throw" && vector(body.facing)) room.game = throwItem(current, player.position, body.facing);
-    else if (action === "storm") room.game = beginStorm(current);
+    const current = { ...room.world, character: player.character, carried: player.carried };
+    if (action === "interact") room.world = interact(current, player.position);
+    else if (action === "throw" && vector(body.facing)) room.world = throwItem(current, player.position, body.facing);
+    else if (action === "storm") room.world = beginStorm(current);
     else throw new RoomError("Неизвестное действие.", 400);
-    player.carried = room.game.carried;
-    settle(room);
+    player.carried = room.world.carried;
+    await settle(client, room, players);
   }
-  return { view: snapshot(room, player) };
+  await client.query("UPDATE game_members SET position=$2, carried=$3 WHERE id=$1", [player.id, player.position, player.carried]);
+  await saveRoom(client, room);
+  await sample(client);
+  return { view: snapshot(room, player, players) };
 }
 
-function find(code: string, matchId: string) {
-  const room = rooms.get(code);
-  if (!room || room.matchId !== matchId) throw new RoomError("Комната уже закрыта.", 404);
-  return room;
+/** Lock multi-match admin operations in UUID order; gameplay locks a single match. */
+async function openGames(client: PoolClient, mode?: Match["mode"]) {
+  return (await client.query<Match>(`SELECT * FROM game_matches WHERE closed_at IS NULL
+    AND (mode='coop' OR last_seen >= clock_timestamp() - interval '45 seconds')
+    AND ($1::text IS NULL OR mode=$1) ORDER BY id FOR UPDATE`, [mode ?? null])).rows;
+}
+async function liveSolos(client: PoolClient) {
+  const { rows } = await client.query<Match & Pick<Member, "name" | "character">>(`SELECT g.*, m.name, m.character
+    FROM game_matches g JOIN game_members m ON g.id=m.match_id AND m.left_at IS NULL
+    WHERE g.closed_at IS NULL AND g.mode='solo' AND g.last_seen >= clock_timestamp() - interval '45 seconds'
+    ORDER BY g.created_at DESC`);
+  return rows.map(solo => ({
+    id: solo.id, name: solo.name, character: solo.character, phase: solo.world.phase,
+    created: solo.created_at.getTime(), idleSeconds: Math.round((Date.now() - solo.last_seen.getTime()) / 1000),
+    carried: solo.world.carried && ITEM_LABELS[solo.world.carried], progress: progress(solo.world),
+  }));
+}
+function progress(game: Match["world"]) {
+  return { elapsed: Math.round(game.elapsed), stormElapsed: Math.round(game.stormElapsed),
+    delivered: game.delivered.length, bridge: game.bridge, power: game.power,
+    score: game.phase === "finished" ? getOutcome(game).score : null };
+}
+function roomView(room: Match, players: Member[]) {
+  return { code: room.code!, matchId: room.id, phase: room.started ? room.world.phase : "waiting" as const,
+    created: room.created_at.getTime(), idleSeconds: Math.round((Date.now() - room.last_seen.getTime()) / 1000),
+    players: players.map(p => ({ id: p.id, name: p.name, character: p.character, joined: p.joined_at.getTime(), carried: p.carried && ITEM_LABELS[p.carried] })),
+    progress: { ...progress(room.world), lastMessage: room.world.lastMessage } };
 }
 
-export function listRooms() {
-  prune();
-  const now = Date.now();
-  return Array.from(rooms.values(), room => {
-    advance(room);
-    const { game } = room;
-    return {
-      code: room.code, matchId: room.matchId,
-      phase: room.started ? game.phase : "waiting" as const,
-      created: room.created, idleSeconds: Math.round((now - room.seen) / 1000),
-      players: room.players.map(p => ({
-        id: p.id, name: p.name, character: p.character, joined: p.joined,
-        carried: p.carried && (game.items.find(item => item.id === p.carried)?.label ?? p.carried),
-      })),
-      progress: {
-        elapsed: Math.round(game.elapsed), stormElapsed: Math.round(game.stormElapsed),
-        delivered: game.delivered.length, bridge: game.bridge, power: game.power,
-        score: game.phase === "finished" ? getOutcome(game).score : null,
-        lastMessage: game.lastMessage,
-      },
-    };
-  }).sort((a, b) => b.created - a.created);
+export async function adminOverview() {
+  return transaction(async client => {
+    const rooms: ReturnType<typeof roomView>[] = [];
+    for (const room of await openGames(client, "coop")) {
+      const players = await members(client, room.id);
+      if (idleRoom(room)) {
+        await expire(client, room, players);
+        continue;
+      }
+      if (room.started && !room.finished_at) {
+        await advance(client, room, players);
+        await saveRoom(client, room);
+      }
+      rooms.push(roomView(room, players));
+    }
+    rooms.sort((a, b) => b.created - a.created);
+    const solos = await liveSolos(client);
+    await sample(client);
+    const history = await loadHistory(client);
+    const count = (phase: string) => rooms.filter(r => r.phase === phase).length + solos.filter(s => s.phase === phase).length;
+    return { ...history, rooms, solos, stats: { ...history.stats, rooms: rooms.length, solo: solos.length,
+      players: rooms.reduce((n,r) => n + r.players.length, 0) + solos.length,
+      waiting: count("waiting"), preparing: count("preparing"), storm: count("storm"), finished: count("finished") } };
+  });
 }
 
-export function listSolos() {
-  pruneSolos();
-  const now = Date.now();
-  return Array.from(solos.values()).filter(solo => !solo.closed).map(solo => ({
-    id: solo.id, name: solo.name, character: solo.character, phase: solo.phase,
-    created: solo.created, idleSeconds: Math.round((now - solo.seen) / 1000),
-    carried: solo.carried && ITEM_LABELS[solo.carried],
-    progress: {
-      elapsed: Math.round(solo.elapsed), stormElapsed: Math.round(solo.stormElapsed),
-      delivered: solo.delivered, bridge: solo.bridge, power: solo.power,
-      score: solo.phase === "finished" ? soloScore(solo) : null,
-    },
-  })).sort((a, b) => b.created - a.created);
+async function targetSolo(client: PoolClient, id: string) {
+  const solo = isUuid(id) && (await client.query<Match>("SELECT * FROM game_matches WHERE id=$1 AND mode='solo' AND closed_at IS NULL FOR UPDATE", [id])).rows[0];
+  if (!solo) throw new RoomError("Игра уже завершена.", 404);
+  return solo;
 }
-
-export function adminOverview() {
-  const list = listRooms();
-  const singles = listSolos();
-  sample();
-  const scores = admin.results.map(r => r.score);
-  const count = (phase: string) => list.filter(room => room.phase === phase).length + singles.filter(solo => solo.phase === phase).length;
-  return {
-    rooms: list,
-    solos: singles,
-    stats: {
-      rooms: list.length,
-      solo: singles.length,
-      players: list.reduce((sum, room) => sum + room.players.length, 0) + singles.length,
-      waiting: count("waiting"), preparing: count("preparing"), storm: count("storm"), finished: count("finished"),
-      peak: admin.peak.players, peakAt: admin.peak.at,
-      totalSolo: admin.totals.solo, totalRooms: admin.totals.rooms,
-      averageScore: scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null,
-      since: admin.since,
-    },
-    samples: admin.samples,
-    results: [...admin.results].reverse(),
-    maintenance: admin.maintenance,
-    log: [...admin.log].reverse(),
-  };
+async function messageRoom(client: PoolClient, room: Match, line: string) {
+  const players = await members(client, room.id);
+  await advance(client, room, players);
+  room.world = { ...room.world, lastMessage: line, events: [...room.world.events, line].slice(-8) };
+  await saveRoom(client, room);
+  return players.length;
 }
-
-/** Shows an administrator message in the game's status line: rooms get it at once, single-player games on their next report. */
-export function sendMessage(text: string, target: { code: string; matchId: string } | { id: string } | "all") {
-  const message = text.trim().slice(0, MESSAGE_LIMIT);
+export async function sendMessage(text: string, target: RoomRef | { id: string } | "all") {
+  const message = text.trim().slice(0, 140);
   if (!message) throw new RoomError("Напишите сообщение.", 400);
   const line = `Администратор: ${message}`;
-  const toRoom = (room: Room) => {
-    advance(room);
-    room.game = { ...room.game, lastMessage: line, events: [...room.game.events, line].slice(-8) };
-  };
-  if (target === "all") {
+  return transaction(async client => {
     let sent = 0;
-    for (const room of rooms.values()) if (room.players.length) { toRoom(room); sent += room.players.length; }
-    for (const solo of solos.values()) if (!solo.closed) { solo.notice = line; sent++; }
-    record("admin", `Сообщение всем игрокам (${sent}): «${message}»`);
+    if (target === "all") {
+      for (const game of await openGames(client)) {
+        if (game.mode === "coop" && !idleRoom(game)) sent += await messageRoom(client, game, line);
+        if (game.mode === "solo" && Date.now() - game.last_seen.getTime() <= 45_000) {
+          await client.query("UPDATE game_matches SET notice=$2 WHERE id=$1", [game.id, line]);
+          sent++;
+        }
+      }
+      await record(client, "admin", `Сообщение всем игрокам (${sent}): «${message}»`);
+    } else if ("id" in target) {
+      const solo = await targetSolo(client, target.id);
+      const [player] = await members(client, solo.id);
+      await client.query("UPDATE game_matches SET notice=$2 WHERE id=$1", [solo.id, line]);
+      await record(client, "admin", `Сообщение игроку ${player.name}: «${message}»`);
+      sent = 1;
+    } else {
+      const room = await targetRoom(client, target);
+      sent = await messageRoom(client, room, line);
+      await record(client, "admin", `Сообщение в комнату ${room.code}: «${message}»`, room.code!);
+    }
     return { sent };
+  });
+}
+
+async function closeAdmin(client: PoolClient, match: Match) {
+  if (match.mode === "coop") {
+    await advance(client, match, await members(client, match.id));
+    await saveRoom(client, match);
   }
-  if ("id" in target) {
-    const solo = solos.get(target.id);
-    if (!solo || solo.closed) throw new RoomError("Игра уже завершена.", 404);
-    solo.notice = line;
-    record("admin", `Сообщение игроку ${solo.name}: «${message}»`);
-    return { sent: 1 };
-  }
-  const room = find(target.code, target.matchId);
-  toRoom(room);
-  record("admin", `Сообщение в комнату ${room.code}: «${message}»`, room.code);
-  return { sent: room.players.length };
+  await close(client, match, "admin");
 }
-
-/** Closes several rooms and single-player games at once; ones that already ended are skipped. */
-export function closeMany(targets: { rooms: { code: string; matchId: string }[]; solos: string[] }) {
-  let closed = 0;
-  for (const { code, matchId } of targets.rooms) {
-    const room = rooms.get(code);
-    if (room?.matchId === matchId) { rooms.delete(code); closed++; }
-  }
-  for (const id of targets.solos) {
-    const solo = solos.get(id);
-    if (solo && !solo.closed) { solo.closed = true; closed++; }
-  }
-  record("admin", `Массовое завершение: закрыто игр — ${closed}.`);
-  return { closed };
-}
-
-/** The player's next progress report receives 410 and their game shows that the administrator ended it. */
-export function closeSolo(id: string) {
-  const solo = solos.get(id);
-  if (!solo || solo.closed) throw new RoomError("Игра уже завершена.", 404);
-  solo.closed = true;
-  record("admin", `Одиночная игра игрока ${solo.name} завершена администратором.`);
-}
-
-export function closeRoom(code: string, matchId: string) {
-  find(code, matchId);
-  rooms.delete(code);
-  record("admin", `Комната ${code} закрыта администратором.`, code);
-}
-
-/** Removes one player. An unfinished match returns to waiting so a friend can take the free seat by code. */
-export function kickPlayer(code: string, matchId: string, playerId: string) {
-  const room = find(code, matchId);
-  const player = room.players.find(p => p.id === playerId);
-  if (!player) throw new RoomError("Игрок уже покинул комнату.", 404);
-  advance(room);
-  if (player.carried) room.game = { ...throwItem({ ...room.game, carried: player.carried }, player.position, { x: 0, y: 0, z: 1 }), carried: null };
-  room.players = room.players.filter(p => p !== player);
-  admin.kicked.add(player.token);
-  if (admin.kicked.size > 200) admin.kicked.delete(admin.kicked.values().next().value!);
-  record("admin", `Игрок ${player.name} исключён из комнаты ${code}.`, code);
-  if (!room.players.length) { rooms.delete(code); return; }
-  if (room.game.phase !== "finished") room.started = false;
-}
-
-export function forceStorm(code: string, matchId: string) {
-  const room = find(code, matchId);
-  advance(room);
-  if (!room.started || room.game.phase !== "preparing") throw new RoomError("Грозу можно начать только во время подготовки.", 409);
-  room.game = beginStorm(room.game);
-  record("admin", `В комнате ${code} гроза начата досрочно.`, code);
-}
-
-/** Closes finished and empty rooms, and rooms idle for at least `idleMinutes`. */
-export function cleanupRooms(idleMinutes = 5) {
-  const limit = Date.now() - idleMinutes * 60_000;
-  let closed = 0;
-  for (const room of rooms.values()) {
-    advance(room);
-    if ((room.started && room.game.phase === "finished") || !room.players.length || room.seen <= limit) {
-      rooms.delete(room.code);
+export function closeMany(targets: { rooms: RoomRef[]; solos: string[] }) {
+  return transaction(async client => {
+    let closed = 0;
+    const ids = [...targets.rooms.map(r => r.matchId), ...targets.solos].filter(isUuid);
+    const matches = await client.query<Match>("SELECT * FROM game_matches WHERE id=ANY($1::uuid[]) AND closed_at IS NULL ORDER BY id FOR UPDATE", [ids]);
+    for (const match of matches.rows) {
+      const selected = match.mode === "solo" ? targets.solos.includes(match.id) : targets.rooms.some(r => r.code === match.code && r.matchId === match.id);
+      if (!selected) continue;
+      await closeAdmin(client, match);
       closed++;
     }
-  }
-  record("admin", `Очистка: закрыто комнат — ${closed}.`);
-  return closed;
+    await record(client, "admin", `Массовое завершение: закрыто игр — ${closed}.`);
+    return { closed };
+  });
 }
-
-/** `null` turns maintenance off; a string (possibly empty) blocks new rooms and is shown to players. */
+export function closeSolo(id: string) {
+  return transaction(async client => {
+    const game = await targetSolo(client, id);
+    const [player] = await members(client, id);
+    await closeAdmin(client, game);
+    await record(client, "admin", `Одиночная игра игрока ${player.name} завершена администратором.`);
+  });
+}
+export function closeRoom(code: string, matchId: string) {
+  return transaction(async client => {
+    await closeAdmin(client, await targetRoom(client, { code, matchId }));
+    await record(client, "admin", `Комната ${code} закрыта администратором.`, code);
+  });
+}
+export function kickPlayer(code: string, matchId: string, playerId: string) {
+  return transaction(async client => {
+    const room = await targetRoom(client, { code, matchId });
+    const players = await members(client, room.id);
+    const player = players.find(p => p.id === playerId);
+    if (!player) throw new RoomError("Игрок уже покинул комнату.", 404);
+    await advance(client, room, players);
+    if (player.carried) room.world = { ...throwItem({ ...room.world, carried: player.carried }, player.position, { x: 0, y: 0, z: 1 }), carried: null };
+    await client.query("UPDATE game_members SET left_at=clock_timestamp(), leave_reason='kick' WHERE id=$1", [player.id]);
+    if (room.world.phase !== "finished") room.started = false;
+    await saveRoom(client, room);
+    if (players.length === 1) await close(client, room, "kick");
+    await record(client, "admin", `Игрок ${player.name} исключён из комнаты ${code}.`, code);
+  });
+}
+export function forceStorm(code: string, matchId: string) {
+  return transaction(async client => {
+    const room = await targetRoom(client, { code, matchId });
+    await advance(client, room, await members(client, room.id));
+    if (!room.started || room.world.phase !== "preparing") throw new RoomError("Грозу можно начать только во время подготовки.", 409);
+    room.world = beginStorm(room.world);
+    await saveRoom(client, room);
+    await record(client, "admin", `В комнате ${code} гроза начата досрочно.`, code);
+  });
+}
+export function cleanupRooms(idleMinutes = 5) {
+  return transaction(async client => {
+    let closed = 0;
+    for (const room of await openGames(client, "coop")) {
+      const players = await members(client, room.id);
+      await advance(client, room, players);
+      await saveRoom(client, room);
+      if (room.world.phase === "finished" || !players.length || room.last_seen.getTime() <= Date.now() - idleMinutes * 60_000) {
+        await close(client, room, "cleanup");
+        closed++;
+      }
+    }
+    await record(client, "admin", `Очистка: закрыто комнат — ${closed}.`);
+    return closed;
+  });
+}
 export function setMaintenance(message: string | null) {
-  admin.maintenance = message === null ? null : message.trim().slice(0, 160);
-  record("admin", message === null ? "Режим обслуживания выключен." : "Включён режим обслуживания: новые комнаты не создаются.");
+  return transaction(async client => {
+    await client.query("UPDATE game_service SET maintenance=$1", [message === null ? null : message.trim().slice(0, 160)]);
+    await record(client, "admin", message === null ? "Режим обслуживания выключен." : "Включён режим обслуживания: новые комнаты не создаются.");
+  });
 }

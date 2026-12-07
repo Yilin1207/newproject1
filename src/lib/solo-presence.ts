@@ -1,65 +1,45 @@
-import { useEffect, useRef, type RefObject } from "react";
-import type { CharacterId, GameState } from "@/game/model";
+﻿import { useCallback, useEffect, useRef, useState } from "react";
+import type { CharacterId, GameState, Vec3 } from "@/game/model";
+import { connectSolo, initialConnection, type SoloSnapshot } from "./solo-sync";
 
-type Session = { id: string; token: string };
-const HEARTBEAT_MS = 4000;
-
-function send(body: object, token = "", keepalive = false) {
-  return fetch("/api/solo", {
-    method: "POST", keepalive,
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-    body: JSON.stringify(body),
-  });
-}
-
-/**
- * Lets the administrator dashboard see a single-player game while it is open.
- * The game never depends on the server: network failures are ignored and retried.
- * `onClosed` runs when an administrator ends the game, `onNotice` when they send the player a message.
- */
 export function useSoloPresence(
-  enabled: boolean, name: string, character: CharacterId, game: RefObject<GameState>,
-  onClosed: () => void, onNotice: (text: string) => void,
+  id: string | undefined, name: string, character: CharacterId,
+  read: () => SoloSnapshot | null,
+  restore: (game: GameState, position: Vec3 | null, started: boolean) => void,
+  onNotice: (text: string) => void,
 ) {
-  const closed = useRef(onClosed);
-  const notice = useRef(onNotice);
-  useEffect(() => { closed.current = onClosed; notice.current = onNotice; }, [onClosed, onNotice]);
+  const [status, setStatus] = useState(initialConnection);
+  const controller = useRef<ReturnType<typeof connectSolo> | null>(null);
+  const callbacks = useRef({ read, restore, onNotice, name, character });
+  useEffect(() => { callbacks.current = { read, restore, onNotice, name, character }; }, [read, restore, onNotice, name, character]);
   useEffect(() => {
-    if (!enabled) return;
-    let session: Session | null = null;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const end = (current: Session) => { send({ action: "end", id: current.id }, current.token, true).catch(() => {}); };
-    async function beat() {
-      try {
-        if (!session) {
-          const response = await send({ action: "start", name, character });
-          if (response.ok) {
-            const created = await response.json() as Session;
-            if (stopped) { end(created); return; }
-            session = created;
-          }
-        }
-        if (session) await report(session);
-      } catch {}
-      if (!stopped) timer = setTimeout(beat, HEARTBEAT_MS);
-    }
-    async function report(current: Session) {
-      const g = game.current;
-      const response = await send({
-        action: "update", id: current.id, phase: g.phase, elapsed: g.elapsed, stormElapsed: g.stormElapsed,
-        delivered: g.delivered.length, bridge: g.bridge, power: g.power, carried: g.carried,
-      }, current.token);
-      if (response.status === 410) { session = null; stopped = true; closed.current(); return; }
-      if (response.status === 404) { session = null; return; } // the server restarted: register again
-      const data = response.ok ? await response.json().catch(() => null) as { notice?: unknown } | null : null;
-      if (typeof data?.notice === "string") notice.current(data.notice);
-    }
-    void beat();
+    if (!id) return;
+    const sync = connectSolo({
+      id, name: callbacks.current.name, character: callbacks.current.character,
+      read: () => callbacks.current.read(),
+      restore: (game, position, started) => callbacks.current.restore(game, position, started),
+      onNotice: text => callbacks.current.onNotice(text),
+      onStatus: setStatus,
+    });
+    controller.current = sync;
+    const hidden = () => { if (document.hidden) void sync.flush(); };
+    const resume = (event: PageTransitionEvent) => { if (event.persisted) window.location.reload(); };
+    document.addEventListener("visibilitychange", hidden);
+    window.addEventListener("pagehide", sync.pageHide);
+    window.addEventListener("pageshow", resume);
+    window.addEventListener("online", sync.flush);
     return () => {
-      stopped = true;
-      clearTimeout(timer);
-      if (session) end(session);
+      controller.current = null;
+      sync.pageHide();
+      sync.stop();
+      document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("pagehide", sync.pageHide);
+      window.removeEventListener("pageshow", resume);
+      window.removeEventListener("online", sync.flush);
     };
-  }, [enabled, name, character, game]);
+  }, [id]);
+
+  const flush = useCallback(() => { void controller.current?.flush(); }, []);
+  const end = useCallback(async () => controller.current?.end() ?? false, []);
+  return { ...status, flush, end };
 }

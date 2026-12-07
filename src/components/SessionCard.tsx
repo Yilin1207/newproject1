@@ -23,7 +23,7 @@ export default function SessionCard() {
         </strong>
         <p>
           {hasSession
-            ? `Комната ${room.code} · ${room.phase === "preparing" ? "Игра начнётся заново" : "Продолжите выбор героя"}`
+            ? `Комната ${room.code} · ${room.phase === "preparing" ? "Продолжите подготовку района" : "Продолжите выбор героя"}`
             : lastResult
               ? "Последняя история сохранена в профиле"
               : "Выберите соседа и проживите свою историю."}

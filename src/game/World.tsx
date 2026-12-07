@@ -236,7 +236,9 @@ function AutumnLeaves({ reducedMotion, storm }: { reducedMotion: boolean; storm:
   }, []);
   useEffect(() => {
     if (!mesh.current) return;
-    seeds.forEach((seed, i) => mesh.current!.setColorAt(i, new Color(["#f2a03d", "#e8642c", "#f6c945", "#d9452e", "#9ccc55"][i % 5])));
+    for (let i = 0; i < seeds.length; i++) {
+      mesh.current.setColorAt(i, new Color(["#f2a03d", "#e8642c", "#f6c945", "#d9452e", "#9ccc55"][i % 5]));
+    }
     if (mesh.current.instanceColor) mesh.current.instanceColor.needsUpdate = true;
   }, [seeds]);
   useFrame(({ clock }) => {

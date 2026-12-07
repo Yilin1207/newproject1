@@ -5,7 +5,7 @@ import type { adminOverview } from "@/lib/coop-server";
 import { characters } from "@/lib/demo-store";
 import { PREPARATION_SECONDS, STORM_SECONDS } from "@/game/model";
 
-export type Overview = ReturnType<typeof adminOverview>;
+export type Overview = Awaited<ReturnType<typeof adminOverview>>;
 export type Room = Overview["rooms"][number];
 export type Solo = Overview["solos"][number];
 export type Phase = Room["phase"];
