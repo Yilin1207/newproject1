@@ -11,6 +11,8 @@ test("administrator watches a two-player room, messages it, removes a player and
     await guest.goto("/coop");
     await guest.getByLabel("Код комнаты друга").fill(code);
     await guest.getByRole("button", { name: "Присоединиться" }).click();
+    for (const page of [guest,host]) await page.getByRole("button",{name:"Я готов",exact:true}).click();
+    await host.getByRole("button",{name:"Начать игру",exact:true}).click();
     for (const page of [guest, host]) {
       const enter = page.getByRole("button", { name: /Выйти на улицу/ });
       await enter.click({ timeout: 45_000 });

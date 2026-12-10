@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
+import { account } from "./accounts";
 import { isCharacter, isObject, inRange, legacyProfile, type DemoState, type Result } from "./profile-types";
 
 const guestCookie = "district_guest";
@@ -7,6 +8,8 @@ export class ProfileError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 export async function guestPlayer(request: Request, client: PoolClient): Promise<{id: string; cookie?: string}> {
+  const user = await account(client, request);
+  if (user) return { id: user.id };
   const token = (request.headers.get("cookie") ?? "").split(";").map(part => part.trim())
     .find(part => part.startsWith(guestCookie + "="))?.slice(guestCookie.length + 1);
   const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -21,10 +24,13 @@ export async function guestPlayer(request: Request, client: PoolClient): Promise
   return { id, cookie: `${guestCookie}=${fresh}; Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}` };
 }
 
-export async function insertPlayerResult(client: PoolClient, playerId: string, result: Result): Promise<void> {
+export async function insertPlayerResult(client: PoolClient, playerId: string, result: Result, verified=false): Promise<void> {
   await client.query(`INSERT INTO player_results
     (player_id,result_key,mode,finished_at,title,score,power,character,duration_seconds,supplies_count,bridge,personal_complete)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (player_id,result_key) DO NOTHING`,
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (player_id,result_key) ${verified ? `DO UPDATE SET
+      mode=excluded.mode,finished_at=excluded.finished_at,title=excluded.title,score=excluded.score,power=excluded.power,
+      character=excluded.character,duration_seconds=excluded.duration_seconds,supplies_count=excluded.supplies_count,
+      bridge=excluded.bridge,personal_complete=excluded.personal_complete` : "DO NOTHING"}`,
     [playerId, result.id, result.mode ?? "solo", result.date, result.title, result.score, result.power,
       result.character, result.durationSeconds, result.suppliesCount, result.bridge, result.personalComplete]);
 }

@@ -20,7 +20,7 @@ import {
 } from "@/lib/demo-store";
 import "./lobby.css";
 
-const DistrictGame = dynamic(() => import("@/game/Game"), {
+const DistrictGame = dynamic(() => import("@/game/SoloGame"), {
   ssr: false,
   loading: () => (
     <div
@@ -68,6 +68,7 @@ export default function LobbyPage() {
     : 0;
   return (
     <div className="lobby-page">
+
       {room?.matchId && (openMatchId === room.matchId || room.phase === "preparing") && (
         <DistrictGame
           key={room.matchId}

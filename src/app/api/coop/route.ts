@@ -1,6 +1,14 @@
-import { roomCommand } from "@/lib/coop-server";
-import { gameRequest } from "@/lib/game-route";
+﻿import { coopRequest } from "@/lib/coop-request";
+import { apiFailure, checkOrigin, ApiError } from "@/lib/accounts";
+import { gameError } from "@/lib/game-route";
+import { transaction } from "@/lib/postgres";
+import {readJson} from "@/lib/json-body";
 
-export function POST(request: Request) {
-  return gameRequest(request, roomCommand, ["create", "join"]);
+export async function POST(request: Request) {
+  try {
+    checkOrigin(request);
+    const body = await readJson(request);
+    const {data,cookie} = await transaction(client=>coopRequest(client,request,body));
+    return Response.json(data,{headers:cookie ? {"Set-Cookie":cookie} : undefined});
+  } catch(error) { return error instanceof ApiError ? apiFailure(error) : gameError(error); }
 }

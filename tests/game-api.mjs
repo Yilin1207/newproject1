@@ -13,5 +13,11 @@ async function command(handler, body, token, cookie) {
   if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status });
   return { ...result, cookie: response.headers.get("set-cookie")?.split(";")[0] };
 }
-export const roomCommand = (body, token, cookie) => command(coop, body, token, cookie);
-export const soloCommand = (body, token, cookie) => command(solo, body, token, cookie);
+export async function roomCommand(body, credential = "", cookie = "") {
+  const result = await command(coop,body,"",cookie || credential);
+  return {...result,token:result.cookie ?? (cookie || credential)};
+}
+export async function soloCommand(body, credential="", cookie="") {
+  const result=await command(solo,body,"",cookie || credential);
+  return {...result,token:result.cookie ?? (cookie || credential)};
+}

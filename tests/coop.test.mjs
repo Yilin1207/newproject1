@@ -9,12 +9,28 @@ import { guestPlayer } from "../src/lib/profile-server.ts";
 import { beginStorm } from "../src/game/model.ts";
 import { roomCommand, soloCommand } from "./game-api.mjs";
 
+// Advance the movement clock between steps to simulate travel without wall-clock sleeps.
+async function walk(player, code, target) {
+  const {view}=await roomCommand({code,action:"sync"},player.token);
+  const from=view.position;
+  const steps=Math.ceil(Math.hypot(target.x-from.x,target.z-from.z)/6);
+  for(let i=1;i<=steps;i++) {
+    await transaction(c=>c.query("UPDATE game_members SET movement_at=movement_at-interval '1 second' WHERE match_id=$1",[view.matchId]));
+    await roomCommand({code,action:"sync",position:{x:from.x+(target.x-from.x)*i/steps,y:target.y,z:from.z+(target.z-from.z)*i/steps}},player.token);
+  }
+}
+
 test("two players share pickups, repairs, storm and membership", async () => {
   const first = await roomCommand({ action: "create", name: "Мира", character: "mira" }, "");
   const code = first.view.code;
   const join = () => roomCommand({ action: "join", name: "Саша", character: "sasha", code }, "");
   const second = await join();
-  const act = async (player, action, position) => (await roomCommand({ code, action, position }, player.token)).view;
+  assert.equal((await roomCommand({action:"resume"},first.token)).view.matchId,first.view.matchId);
+  await assert.rejects(()=>roomCommand({action:"resume",code:"UNKNOWN"},first.token),e=>e.status===404);
+  const act = async (player, action, position) => {
+    if(position) await walk(player,code,position);
+    return (await roomCommand({code,action,position},player.token)).view;
+  };
   assert.equal(second.view.partner.name, "Мира");
   await assert.rejects(join, /два игрока/);
   await assert.rejects(() => act({ token: "invalid" }, "sync"), /доступа/);
@@ -31,7 +47,23 @@ test("two players share pickups, repairs, storm and membership", async () => {
   await act(first, "storm");
   assert.equal((await act(second, "sync")).game.phase, "storm");
   await act(second, "leave");
+  await assert.rejects(()=>roomCommand({action:"resume"},second.token),e=>e.status===404);
   await assert.rejects(() => act(first, "sync"), /закрыта/);
+  const {rows}=await transaction(c=>c.query("SELECT event_type,player_name FROM game_timeline WHERE match_id=$1",[first.view.matchId]));
+  for(const [kind,name] of [["created","Мира"],["repair","Саша"],["delivery","Мира"],["storm_started","Мира"],["left","Саша"],["moved","Мира"]])
+    assert.ok(rows.some(row=>row.event_type===kind && row.player_name===name),kind);
+});
+
+test("a delayed server tick records the timer storm before the final result", async () => {
+  const host=await roomCommand({action:"create",name:"Мира",character:"mira"});
+  const {code,matchId}=host.view;
+  await roomCommand({action:"join",code,name:"Саша",character:"sasha"});
+  await transaction(c=>c.query("UPDATE game_matches SET last_tick=now()-interval '11 minutes' WHERE id=$1",[matchId]));
+  await roomCommand({action:"sync",code},host.token);
+  const {rows}=await transaction(c=>c.query("SELECT at,event_type,details FROM game_timeline WHERE match_id=$1 AND event_type IN ('storm_started','finished') ORDER BY at",[matchId]));
+  assert.deepEqual(rows.map(row=>row.event_type),["storm_started","finished"]);
+  assert.equal(rows[0].details.source,"timer");
+  assert.equal(rows[0].details.game_seconds,600);
 });
 
 test("two concurrent joins fill one seat and a separate server reads the committed world", async () => {
@@ -43,6 +75,8 @@ test("two concurrent joins fill one seat and a separate server reads the committ
   assert.equal(joins.find(j => j.status === "rejected").reason.status, 409);
   const guest = joins.find(j => j.status === "fulfilled").value;
   const position = { x: 9, y: 0, z: -3 };
+  await assert.rejects(()=>roomCommand({action:"sync",code,position},host.token),e=>e.status===409);
+  await Promise.all([host,guest].map(player=>walk(player,code,position)));
   const pickups = await Promise.all([host, guest].map(p => roomCommand({ action: "interact", code, position }, p.token)));
   assert.equal(pickups.filter(p => p.view.game.carried === "food").length, 1);
   const script = `import {roomCommand} from './tests/game-api.mjs';

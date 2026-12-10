@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { Avatar, Icon, Notice, SectionTitle } from "@/components/ui";
 import Achievements from "@/components/Achievements";
-import FriendsPanel from "@/components/FriendsPanel";
+import AccountPanel from "@/components/AccountPanel";
 import PlayerStats from "@/components/PlayerStats";
 import { EXAMPLE_HISTORY } from "@/lib/example-history";
 import {
@@ -192,7 +192,7 @@ export default function ProfilePage() {
         </SectionTitle>
         <div className="profile-local-note">
           <Icon name="user" className="h-4 w-4" />
-          <span>Гостевой профиль</span>
+          <span>Профиль жителя</span>
         </div>
       </div>
       <div className="profile-overview">
@@ -216,9 +216,9 @@ export default function ProfilePage() {
           <Link href="/lobby" className="button-primary profile-return-link">
             Вернуться в район <Icon name="arrow" />
           </Link>
-          <p className="profile-storage-note">Статистика по последним 30 играм.<br />Профиль сохранён на сервере. Для доступа нужен этот браузер.</p>
+          <p className="profile-storage-note">Статистика по последним 30 играм.<br />Профиль сохранён на сервере. </p>
         </aside>
-        <FriendsPanel />
+        <AccountPanel />
         </div>
         <div className="profile-editor-column">
           <ProfileForm

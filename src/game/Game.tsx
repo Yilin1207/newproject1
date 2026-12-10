@@ -37,6 +37,8 @@ import { saveGameSettings, useDemo, type GameSettings } from "@/lib/demo-store";
 
 type Props = {
   coop?: CoopControls;
+  resumeOnMount?:boolean;
+  onActivity?:(active:boolean)=>void;
   soloMatchId?: string;
   onSoloReplay?: () => Promise<string>;
   character: CharacterId;
@@ -168,8 +170,8 @@ export default function Game(props: Props) {
   const gameRef = useRef(game);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const [started, setStarted] = useState(false);
-  const [paused, setPaused] = useState(false);
+  const [started, setStarted] = useState(!!props.resumeOnMount);
+  const [paused, setPaused] = useState(!!props.resumeOnMount);
   const [confirmStorm, setConfirmStorm] = useState(false);
   const [initialPosition, setInitialPosition] = useState<Vec3 | null>(() => props.coop?.view.position ?? null);
   const [position, setPosition] = useState<Vec3>({
@@ -195,6 +197,13 @@ export default function Game(props: Props) {
   const [controlsHelp, setControlsHelp] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const sound = useRef<Soundscape | null>(null);
+  useEffect(() => {
+    if (!act) return;
+    const previous = gameRef.current;
+    if (game.phase === "preparing" && (previous.carried !== game.carried ||
+        previous.bridge !== game.bridge || previous.power !== game.power)) sound.current?.chime();
+    gameRef.current = game;
+  }, [act, game]);
   const completed = useRef(false);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const controls = useRef<Controls>({
@@ -234,10 +243,12 @@ export default function Game(props: Props) {
     setStarted(wasStarted);
     setPaused(wasStarted && state.phase !== "finished");
   }, [update]);
-  const presence = useSoloPresence(props.soloMatchId, props.name, props.character, readSnapshot, restore, onAdminNotice);
+  const presence = useSoloPresence(act ? undefined : props.soloMatchId, props.name, props.character, readSnapshot, restore, onAdminNotice);
   const connected = !!act || presence.ready;
   const active = started && ready && connected && !paused && !confirmStorm && !loadError &&
-    !presence.error && !navigationBusy && game.phase !== "finished";
+    !presence.error && !props.coop?.error && !navigationBusy && game.phase !== "finished";
+  const {onActivity}=props;
+  useEffect(()=>{onActivity?.(active);},[active,onActivity]);
   const activeRef = useRef(active);
   const flush = presence.flush;
   useEffect(() => {
@@ -259,12 +270,15 @@ export default function Game(props: Props) {
     update(next);
   }, [update, act]);
   const toss = useCallback(() => {
-    if (act && activeRef.current) { act("throw", controls.current.position, controls.current.facing); return; }
     if (activeRef.current && gameRef.current.carried) {
       setThrowOrigin({
         id: gameRef.current.carried,
         position: { ...controls.current.position, y: 1.1 },
       });
+      if (act) {
+        act("throw", controls.current.position, controls.current.facing);
+        return;
+      }
       update(
         throwItem(
           gameRef.current,
@@ -755,7 +769,7 @@ export default function Game(props: Props) {
                   <p>{goal.title}</p>
                 </div>
                 <div className="game-result-actions">
-                  <button className="game-button" disabled={navigationBusy || (!act && !presence.finished)} onClick={() => void navigate(!act)}>
+                  <button className="game-button" disabled={navigationBusy || (!act && !presence.finished)} onClick={() => void navigate(!!props.onSoloReplay)}>
                     Новая история ↻
                   </button>
                   <button
@@ -782,7 +796,7 @@ export default function Game(props: Props) {
               <section className="game-panel game-pause">
                 <span className="game-eyebrow">МОЖНО НЕМНОГО ВЫДОХНУТЬ</span>
                 <h2>Пауза</h2>
-                <p>{act ? "Общий таймер продолжает идти." : "Таймер остановлен."}</p>
+                <p>{act && !props.soloMatchId ? "Общий таймер продолжает идти." : "Таймер остановлен."}</p>
                 <button
                   className="game-button"
                   onClick={() => {

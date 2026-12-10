@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: district
+      POSTGRES_DB: district
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - district_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U district -d district"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  app:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://district:${POSTGRES_PASSWORD}@postgres:5432/district
+      DISTRICT_ADMIN_KEY: ${DISTRICT_ADMIN_KEY:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3000}
+    command: ["sh","-c","npm run db:migrate && npm start"]
+    ports:
+      - "3000:3000"
+volumes:
+  district_data:

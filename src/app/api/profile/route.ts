@@ -1,3 +1,4 @@
+import { apiFailure,checkOrigin } from "@/lib/accounts";
 import { transaction } from "@/lib/postgres";
 import { guestPlayer, modifyProfile, ProfileError, readProfile } from "@/lib/profile-server";
 import { isObject } from "@/lib/profile-types";
@@ -25,6 +26,7 @@ async function profile(request: Request, body?: Record<string, unknown>) {
 }
 export async function GET(request: Request) { return profile(request); }
 export async function POST(request: Request) {
+  try {checkOrigin(request);} catch(error){return apiFailure(error);}
   if (!request.headers.get("content-type")?.startsWith("application/json"))
     return Response.json({ error: "Требуется JSON." }, { status: 415 });
   const body: unknown = await request.json().catch(() => null);

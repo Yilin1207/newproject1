@@ -1,0 +1,292 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
+model accounts {
+  player_id                                        String         @id @db.Uuid
+  username                                         String
+  email                                            String
+  password_hash                                    String
+  blocked                                          Boolean        @default(false)
+  created_at                                       DateTime       @default(now()) @db.Timestamptz(6)
+  is_admin                                         Boolean        @default(false)
+  players                                          players        @relation(fields: [player_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  friendships_friendships_receiver_idToaccounts    friendships[]  @relation("friendships_receiver_idToaccounts")
+  friendships_friendships_requester_idToaccounts   friendships[]  @relation("friendships_requester_idToaccounts")
+  room_invites_room_invites_recipient_idToaccounts room_invites[] @relation("room_invites_recipient_idToaccounts")
+  room_invites_room_invites_sender_idToaccounts    room_invites[] @relation("room_invites_sender_idToaccounts")
+  sessions                                         sessions[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model achievement_definitions {
+  id                  String                @id
+  name                String
+  metric              String
+  threshold           Int
+  experience_reward   Int                   @default(25) @db.SmallInt
+  earned_achievements earned_achievements[]
+}
+
+model admin_log {
+  id   BigInt   @id @default(autoincrement())
+  at   DateTime @default(now()) @db.Timestamptz(6)
+  kind String
+  text String
+  code String?
+
+  @@index([at(sort: Desc)], map: "admin_log_at")
+}
+
+model auth_attempts {
+  bucket     String   @id
+  attempts   Int
+  expires_at DateTime @db.Timestamptz(6)
+
+  @@index([expires_at], map: "auth_attempts_expiration")
+}
+
+model earned_achievements {
+  player_id               String                  @db.Uuid
+  achievement_id          String
+  unlocked_at             DateTime                @default(now()) @db.Timestamptz(6)
+  achievement_definitions achievement_definitions @relation(fields: [achievement_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  players                 players                 @relation(fields: [player_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([player_id, achievement_id])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
+model friendships {
+  id                                          String   @id @db.Uuid
+  requester_id                                String   @db.Uuid
+  receiver_id                                 String   @db.Uuid
+  accepted                                    Boolean  @default(false)
+  created_at                                  DateTime @default(now()) @db.Timestamptz(6)
+  accounts_friendships_receiver_idToaccounts  accounts @relation("friendships_receiver_idToaccounts", fields: [receiver_id], references: [player_id], onDelete: Cascade, onUpdate: NoAction)
+  accounts_friendships_requester_idToaccounts accounts @relation("friendships_requester_idToaccounts", fields: [requester_id], references: [player_id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([receiver_id], map: "friendships_receiver")
+  @@index([requester_id], map: "friendships_requester")
+}
+
+model game_events {
+  member_id    String?      @db.Uuid
+  action_id    String?      @db.Uuid
+  details      Json         @default("{}")
+  game_members game_members? @relation(fields: [member_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  id           BigInt       @id @default(autoincrement())
+  match_id     String       @db.Uuid
+  player_id    String?      @db.Uuid
+  event_type   String
+  item         String?
+  created_at   DateTime     @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  game_matches game_matches @relation(fields: [match_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  players      players?     @relation(fields: [player_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([match_id, id], map: "game_events_match")
+  @@unique([member_id, action_id])
+  @@index([player_id, event_type], map: "game_events_player")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model game_matches {
+  id                 String           @id @db.Uuid
+  mode               String
+  code               String?
+  world              Json
+  started            Boolean          @default(false)
+  created_at         DateTime         @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  last_seen          DateTime         @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  last_tick          DateTime         @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  finished_at        DateTime?        @db.Timestamptz(6)
+  closed_at          DateTime?        @db.Timestamptz(6)
+  close_reason       String?
+  notice             String?
+  revision           Int              @default(0)
+  manual_start       Boolean          @default(false)
+  authoritative_solo Boolean          @default(false)
+  solo_running       Boolean          @default(false)
+  game_events        game_events[]
+  game_members       game_members[]
+  game_results       game_results?
+  player_results     player_results[]
+  ranked_results     ranked_results[]
+  room_invites       room_invites[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model game_members {
+  id              String         @id @db.Uuid
+  match_id        String         @db.Uuid
+  player_id       String         @db.Uuid
+  token           String         @unique @db.Uuid
+  name            String
+  character       String
+  position        Json
+  carried         String?
+  joined_at       DateTime       @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  left_at         DateTime?      @db.Timestamptz(6)
+  leave_reason    String?
+  movement_at     DateTime       @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  movement_credit Float          @default(2) @db.Real
+  ready           Boolean        @default(true)
+  game_events     game_events[]
+  game_matches    game_matches   @relation(fields: [match_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  players         players        @relation(fields: [player_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([match_id, joined_at], map: "game_members_match")
+  @@index([player_id, joined_at(sort: Desc)], map: "game_members_player")
+}
+
+model game_online_samples {
+  id      BigInt   @id @default(autoincrement())
+  at      DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  players Int
+  rooms   Int
+  solos   Int
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model game_results {
+  id           BigInt        @id @default(autoincrement())
+  at           DateTime      @default(now()) @db.Timestamptz(6)
+  mode         String
+  label        String
+  names        String[]
+  score        Int           @db.SmallInt
+  seconds      Int
+  match_id     String?       @unique @db.Uuid
+  game_matches game_matches? @relation(fields: [match_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([at(sort: Desc)], map: "game_results_at")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model game_service {
+  singleton   Boolean  @id @default(true)
+  maintenance String?
+  since       DateTime @default(now()) @db.Timestamptz(6)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model player_results {
+  player_id         String        @db.Uuid
+  result_key        String
+  mode              String
+  finished_at       DateTime      @db.Timestamptz(6)
+  title             String
+  score             Int           @db.SmallInt
+  power             String?
+  character         String?
+  duration_seconds  Int?
+  supplies_count    Int?          @db.SmallInt
+  bridge            Boolean?
+  personal_complete Boolean?
+  hidden            Boolean       @default(false)
+  match_id          String?       @db.Uuid
+  game_matches      game_matches? @relation(fields: [match_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  players           players       @relation(fields: [player_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([player_id, result_key])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model players {
+  id                       String                @id @db.Uuid
+  guest_token_hash         String?               @unique
+  display_name             String                @default("Сосед")
+  character                String                @default("mira")
+  notifications            Boolean               @default(true)
+  reduced_motion           Boolean               @default(false)
+  volume                   Float                 @default(0.25)
+  sensitivity              Float                 @default(1)
+  quality                  String                @default("high")
+  legacy_profile_imported  Boolean               @default(false)
+  legacy_settings_imported Boolean               @default(false)
+  profile_edited           Boolean               @default(false)
+  settings_edited          Boolean               @default(false)
+  lobby_edited             Boolean               @default(false)
+  created_at               DateTime              @default(now()) @db.Timestamptz(6)
+  accounts                 accounts?
+  earned_achievements      earned_achievements[]
+  game_events              game_events[]
+  game_members             game_members[]
+  player_results           player_results[]
+  ranked_results           ranked_results[]
+  solo_lobbies             solo_lobbies?
+}
+
+model room_invites {
+  match_id                                     String       @db.Uuid
+  sender_id                                    String?      @db.Uuid
+  recipient_id                                 String       @db.Uuid
+  created_at                                   DateTime     @default(now()) @db.Timestamptz(6)
+  game_matches                                 game_matches @relation(fields: [match_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  accounts_room_invites_recipient_idToaccounts accounts     @relation("room_invites_recipient_idToaccounts", fields: [recipient_id], references: [player_id], onDelete: Cascade, onUpdate: NoAction)
+  accounts_room_invites_sender_idToaccounts    accounts?    @relation("room_invites_sender_idToaccounts", fields: [sender_id], references: [player_id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([match_id, recipient_id])
+  @@index([recipient_id, created_at(sort: Desc)], map: "room_invites_recipient")
+}
+
+model schema_migrations {
+  filename   String   @id
+  checksum   String
+  applied_at DateTime @default(now()) @db.Timestamptz(6)
+}
+
+model server_stats {
+  key   String   @id
+  value BigInt
+  at    DateTime @default(now()) @db.Timestamptz(6)
+}
+
+model sessions {
+  token_hash String   @id
+  player_id  String   @db.Uuid
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  expires_at DateTime @db.Timestamptz(6)
+  accounts   accounts @relation(fields: [player_id], references: [player_id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([expires_at], map: "sessions_expiration")
+  @@index([player_id], map: "sessions_player")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model solo_lobbies {
+  player_id String  @id @db.Uuid
+  code      String  @db.VarChar(6)
+  match_id  String? @db.Uuid
+  phase     String  @default("lobby")
+  ready     Boolean @default(false)
+  supplies  Boolean @default(false)
+  bridge    Boolean @default(false)
+  power     String?
+  players   players @relation(fields: [player_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model ranked_results {
+  match_id          String       @db.Uuid
+  player_id         String       @db.Uuid
+  score             Int          @db.SmallInt
+  personal_complete Boolean
+  duration_seconds  Int
+  experience        Int
+  finished_at       DateTime     @db.Timestamptz(6)
+  mode              String       @default("coop")
+  game_matches      game_matches @relation(fields: [match_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "coop_results_match_id_fkey")
+  players           players      @relation(fields: [player_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "coop_results_player_id_fkey")
+
+  @@id([match_id, player_id], map: "coop_results_pkey")
+  @@index([player_id, finished_at(sort: Desc)], map: "coop_results_player")
+  @@index([finished_at, player_id], map: "coop_results_week")
+}

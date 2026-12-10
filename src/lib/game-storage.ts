@@ -8,13 +8,16 @@ export class RoomError extends Error {
 }
 
 export type Match = {
+  manual_start:boolean; authoritative_solo:boolean; solo_running:boolean;
   id: string; mode: "coop" | "solo"; code: string | null; world: GameState; started: boolean;
   created_at: Date; last_tick: Date; last_seen: Date; finished_at: Date | null;
   closed_at: Date | null; close_reason: string | null; notice: string | null; revision: number;
 };
 export type Member = {
+  ready:boolean;
   id: string; player_id: string; name: string; character: CharacterId; position: Vec3; carried: string | null;
   joined_at: Date; left_at: Date | null; leave_reason: string | null; token: string;
+  movement_at: Date; movement_credit: number;
 };
 export const isUuid = (value: unknown): value is string => typeof value === "string" && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(value);
 const isHero = (value: unknown): value is CharacterId => value === "mira" || value === "sasha" || value === "ren" || value === "tim";
@@ -64,19 +67,35 @@ export async function close(client: PoolClient, match: Match, reason: string) {
 /** Call while holding the match lock, in the same transaction as the final world update. */
 export async function settle(client: PoolClient, match: Match, players: Member[]) {
   if (match.finished_at || match.world.phase !== "finished" || !match.started) return;
-  const finished = new Date();
   const game = match.world;
   const seconds = Math.round(game.elapsed + game.stormElapsed);
-  await client.query("UPDATE game_matches SET finished_at=$2 WHERE id=$1", [match.id, finished]);
+  const { rows: [{ finished_at: finished }] } = await client.query<{ finished_at: Date }>(
+    "UPDATE game_matches SET finished_at=date_trunc('milliseconds',clock_timestamp()) WHERE id=$1 RETURNING finished_at",
+    [match.id],
+  );
   await client.query(`INSERT INTO game_results (match_id,at,mode,label,names,score,seconds)
     VALUES ($1,$2,$3,$4,$5,$6,$7)`, [match.id, finished, match.mode, match.code ?? "Одиночная", players.map(p => p.name), getOutcome(game).score, seconds]);
-  for (const player of players) {
+  for (const player of [...players].sort((a,b)=>a.player_id.localeCompare(b.player_id))) {
     const outcome = getOutcome({ ...game, character: player.character });
+    if (match.mode === "coop" || match.authoritative_solo) {
+      // This ledger is written only by the authoritative match settlement.
+      await client.query(`INSERT INTO ranked_results(match_id,player_id,score,personal_complete,duration_seconds,experience,finished_at,mode)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,[match.id,player.player_id,outcome.score,outcome.personalComplete,seconds,
+        10 + outcome.score * 10 + (outcome.personalComplete ? 10 : 0),finished,match.mode]);
+      await client.query("SELECT id FROM players WHERE id=$1 FOR NO KEY UPDATE",[player.player_id]);
+      await client.query(`WITH unlocked AS (INSERT INTO earned_achievements (player_id,achievement_id)
+        SELECT s.player_id,d.id FROM player_statistics s CROSS JOIN achievement_definitions d
+        WHERE s.player_id=$1 AND (CASE d.metric WHEN 'games' THEN s.games WHEN 'wins' THEN s.wins WHEN 'objectives' THEN s.objectives WHEN 'cooperative' THEN s.cooperative ELSE (SELECT count(*) FROM game_events ev WHERE ev.player_id=s.player_id AND ev.event_type=d.metric) END)>=d.threshold
+        ON CONFLICT DO NOTHING RETURNING achievement_id)
+        UPDATE ranked_results SET experience=experience+(
+          SELECT COALESCE(sum(d.experience_reward),0) FROM unlocked u JOIN achievement_definitions d ON d.id=u.achievement_id
+        ) WHERE player_id=$1 AND match_id=$2`,[player.player_id,match.id]);
+    }
     await insertPlayerResult(client, player.player_id, {
       id: match.id, date: finished.toISOString(), ...(match.mode === "coop" ? { mode: "coop" as const } : {}),
       title: outcome.title, score: outcome.score, power: outcome.power, bridge: outcome.bridge, suppliesCount: outcome.suppliesCount,
       personalComplete: outcome.personalComplete, character: player.character, durationSeconds: seconds,
-    });
+    },true);
     await client.query("UPDATE player_results SET match_id=$1 WHERE player_id=$2 AND result_key=$3", [match.id, player.player_id, match.id]);
   }
   if (match.mode === "solo") {

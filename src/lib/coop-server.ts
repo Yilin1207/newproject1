@@ -1,9 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import { advanceGame, beginStorm, getOutcome, interact, throwItem } from "../game/model";
+import { advanceGame, beginStorm, getOutcome, throwItem } from "../game/model";
 import type { RoomView } from "./coop-types";
 import { countGame, loadHistory, record, sample } from "./db";
-import { addMatch, addMember, admission, close, identity, isUuid, ITEM_LABELS, members, RoomError, settle, vector, type Match, type Member } from "./game-storage";
+import { addMatch, addMember, admission, close, identity, isUuid, ITEM_LABELS, members, RoomError, settle, type Match, type Member } from "./game-storage";
+import { applyTurn,saveRoom } from "./game-turn";
 import { transaction } from "./postgres";
 
 export { RoomError };
@@ -24,7 +25,8 @@ async function targetRoom(client: PoolClient, target: RoomRef) {
 
 function snapshot(room: Match, player: Member, players: Member[]): RoomView {
   const partner = players.find(p => p.id !== player.id);
-  return { code: room.code!, matchId: room.id, started: room.started, position: player.position,
+  return { revision:room.revision, code: room.code!, matchId: room.id, started: room.started, position: player.position,
+    manualStart:room.manual_start, host:players[0]?.id===player.id, ready:player.ready, partnerReady:partner?.ready ?? false,
     game: { ...room.world, character: player.character, carried: player.carried },
     partner: partner && { name: partner.name, character: partner.character, position: partner.position, carried: partner.carried } };
 }
@@ -34,10 +36,7 @@ async function advance(client: PoolClient, room: Match, players: Member[]) {
   room.last_tick = now;
   await settle(client, room, players);
 }
-async function saveRoom(client: PoolClient, room: Match) {
-  await client.query("UPDATE game_matches SET started=$2, world=$3, last_tick=$4, last_seen=$5 WHERE id=$1",
-    [room.id, room.started, room.world, room.last_tick, room.last_seen]);
-}
+
 
 async function expire(client: PoolClient, room: Match, players: Member[]) {
   await advance(client, room, players);
@@ -46,7 +45,7 @@ async function expire(client: PoolClient, room: Match, players: Member[]) {
   await record(client, "expired", `Комната ${room.code} удалена после 20 минут без активности.`, room.code!);
 }
 
-export async function roomCommand(client: PoolClient, body: Record<string, unknown>, token: string, owner?: string) {
+export async function roomCommand(client: PoolClient, body: Record<string, unknown>, owner: string) {
   const { action } = body;
   const code = typeof body.code === "string" ? body.code.toUpperCase() : "";
   if ((action === "create" || action === "join") && owner) {
@@ -60,6 +59,10 @@ export async function roomCommand(client: PoolClient, body: Record<string, unkno
       do {
         room = await addMatch(client, randomUUID(), randomBytes(3).toString("hex").toUpperCase(), character);
       } while (!room);
+      if(body.manualStart===true) {
+        await client.query("UPDATE game_matches SET manual_start=true WHERE id=$1",[room.id]);
+        room.manual_start=true;
+      }
       await countGame(client, "coop");
     } else {
       room = await find(client, code);
@@ -70,23 +73,38 @@ export async function roomCommand(client: PoolClient, body: Record<string, unkno
     if (room.started || players.length >= 2) throw new RoomError("В комнате уже два игрока.", 409);
     const player = await addMember(client, room.id, owner, name, character);
     players.push(player);
-    room.started = players.length === 2;
+    if(room.manual_start) {
+      await client.query("UPDATE game_members SET ready=false WHERE id=$1",[player.id]);
+      player.ready=false;
+    }
+    room.started = !room.manual_start && players.length === 2;
     room.last_tick = room.last_seen = new Date();
     await saveRoom(client, room);
     await record(client, action, action === "create" ? `${name} создаёт комнату ${room.code}.` : `${name} входит в комнату ${room.code}.`, room.code!);
     await sample(client, true);
-    return { token: player.token, view: snapshot(room, player, players) };
+    return { view: snapshot(room, player, players) };
   }
-  const room = await find(client, code);
+  const room = await find(client, code, typeof body.matchId === "string" ? body.matchId : undefined);
   if (!room) throw new RoomError("Комната закрыта.", 404);
   const players = await members(client, room.id);
-  const player = players.find(p => p.token === token);
+  const player = players.find(p => p.player_id === owner);
   if (!player) {
-    const kicked = isUuid(token) && (await client.query("SELECT 1 FROM game_members WHERE match_id=$1 AND token=$2 AND leave_reason='kick'", [room.id, token])).rowCount;
+    const kicked=(await client.query("SELECT 1 FROM game_members WHERE match_id=$1 AND player_id=$2 AND leave_reason='kick'",[room.id,owner])).rowCount;
     throw new RoomError(kicked ? "Администратор исключил вас из комнаты." : "Нет доступа к комнате.", 403);
   }
   await advance(client, room, players);
   room.last_seen = new Date();
+  if(action==="ready" || action==="start") {
+    if(!room.manual_start || room.started) throw new RoomError("Игра уже началась.",409);
+    if(action==="ready" && typeof body.ready==="boolean") {
+      player.ready=body.ready;
+      await client.query("UPDATE game_members SET ready=$2 WHERE id=$1",[player.id,player.ready]);
+    } else if(action==="start" && players[0].id===player.id && players.length===2 && players.every(p=>p.ready)) {
+      room.started=true;
+    } else throw new RoomError("Начать игру может хозяин после подтверждения обоих игроков.",409);
+    await saveRoom(client,room);
+    return {view:snapshot(room,player,players)};
+  }
   if (action === "leave") {
     await client.query("UPDATE game_members SET left_at=clock_timestamp(),leave_reason='leave' WHERE id=$1", [player.id]);
     await saveRoom(client, room);
@@ -95,25 +113,12 @@ export async function roomCommand(client: PoolClient, body: Record<string, unkno
     await sample(client);
     return { ok: true };
   }
-  if (body.position !== undefined) {
-    if (!vector(body.position)) throw new RoomError("Некорректная позиция.", 400);
-    player.position = body.position;
-  }
-  if (action !== "sync") {
-    if (!room.started) throw new RoomError("Ожидаем второго игрока.", 409);
-    const current = { ...room.world, character: player.character, carried: player.carried };
-    if (action === "interact") room.world = interact(current, player.position);
-    else if (action === "throw" && vector(body.facing)) room.world = throwItem(current, player.position, body.facing);
-    else if (action === "storm") room.world = beginStorm(current);
-    else throw new RoomError("Неизвестное действие.", 400);
-    player.carried = room.world.carried;
-    await settle(client, room, players);
-  }
-  await client.query("UPDATE game_members SET position=$2, carried=$3 WHERE id=$1", [player.id, player.position, player.carried]);
-  await saveRoom(client, room);
+  await applyTurn(client,room,players,player,body);
   await sample(client);
   return { view: snapshot(room, player, players) };
 }
+
+
 
 /** Lock multi-match admin operations in UUID order; gameplay locks a single match. */
 async function openGames(client: PoolClient, mode?: Match["mode"]) {
@@ -269,6 +274,7 @@ export function forceStorm(code: string, matchId: string) {
     await advance(client, room, await members(client, room.id));
     if (!room.started || room.world.phase !== "preparing") throw new RoomError("Грозу можно начать только во время подготовки.", 409);
     room.world = beginStorm(room.world);
+    await client.query("SELECT set_config('game.storm_source','admin',true)");
     await saveRoom(client, room);
     await record(client, "admin", `В комнате ${code} гроза начата досрочно.`, code);
   });

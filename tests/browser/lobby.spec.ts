@@ -91,3 +91,12 @@ test("legacy results import once and a failed profile save keeps the edit for re
   await page.getByRole("button", { name: "Удалить результаты" }).click();
   await expect(page.getByRole("heading", { name: "Старая история" })).toHaveCount(0);
 });
+
+test("a failed profile bootstrap can be retried from the page", async({page})=>{
+  await page.route("**/api/profile",route=>route.fulfill({status:503,json:{error:"Связь прервана."}}));
+  await page.goto("/profile");
+  await expect(page.getByRole("alert").filter({hasText:"Связь прервана."})).toBeVisible();
+  await page.unroute("**/api/profile");
+  await page.getByRole("button",{name:"Обновить профиль"}).click();
+  await expect(page.getByLabel("Как вас называть?")).toBeVisible();
+});

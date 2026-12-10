@@ -50,13 +50,14 @@ const missing = () => new RoomError("Игра не найдена.", 404);
 function checkOpen(match: Match) {
   if (match.closed_at) throw new RoomError(match.close_reason === "admin" ? "Администратор завершил вашу игру." : "Игра уже завершена.", 410);
 }
-async function start(client: PoolClient, body: Record<string, unknown>, playerId: string) {
+export async function startSolo(client: PoolClient, body: Record<string, unknown>, playerId: string, authoritative=false) {
   const { name, character } = identity(body);
   const id = body.id === undefined ? randomUUID() : body.id;
   if (!isUuid(id)) throw new RoomError("Некорректный идентификатор игры.", 400);
   // A supplied lobby UUID makes two registration requests (including a lost response) converge.
   let match = await lookup(client, id);
   if (!match) {
+    if(!authoritative && process.env.ALLOW_LEGACY_SOLO_CREATION!=="true") throw new RoomError("Обновите игру, чтобы начать новую историю.",409);
     if (body.id !== undefined) {
       const lobby = await client.query("SELECT 1 FROM solo_lobbies WHERE player_id=$1 AND match_id=$2 AND phase='preparing' FOR SHARE", [playerId, id]);
       if (!lobby.rowCount) throw missing();
@@ -64,6 +65,10 @@ async function start(client: PoolClient, body: Record<string, unknown>, playerId
     await admission(client, "solo");
     match = await addMatch(client, id, null, character);
     if (match) {
+      if(authoritative) {
+        await client.query("UPDATE game_matches SET authoritative_solo=true WHERE id=$1",[id]);
+        match.authoritative_solo=true;
+      }
       await addMember(client, id, playerId, name, character);
       await countGame(client, "solo");
       await record(client, "create", `${name} начинает одиночную игру.`);
@@ -74,18 +79,18 @@ async function start(client: PoolClient, body: Record<string, unknown>, playerId
   }
   if (!match) throw missing();
   const { rows: [player] } = await client.query("SELECT * FROM game_members WHERE match_id=$1 AND player_id=$2", [id, playerId]);
-  if (!player) throw missing();
+  if (!player || (match.authoritative_solo && !authoritative)) throw missing();
   checkOpen(match);
   await client.query("UPDATE game_matches SET last_seen=clock_timestamp() WHERE id=$1", [id]);
-  return { id, token: player.token as string, game: match.world, position: player.position, revision: match.revision };
+  return { id, token: id, game: match.world, position: player.position, revision: match.revision };
 }
 
-export async function soloCommand(client: PoolClient, body: Record<string, unknown>, token: string, owner?: string) {
-  if (body.action === "start" && owner) return start(client, body, owner);
-  if (!isUuid(body.id) || !isUuid(token)) throw missing();
+export async function soloCommand(client: PoolClient, body: Record<string, unknown>, _token: string, owner?: string) {
+  if (body.action === "start" && owner) return startSolo(client, body, owner);
+  if (!isUuid(body.id) || !isUuid(owner)) throw missing();
   const match = await lookup(client, body.id);
-  if (!match) throw missing();
-  const { rows: [credential] } = await client.query("SELECT id FROM game_members WHERE match_id=$1 AND token=$2", [match.id, token]);
+  if (!match || match.authoritative_solo) throw missing();
+  const { rows: [credential] } = await client.query("SELECT id FROM game_members WHERE match_id=$1 AND player_id=$2", [match.id, owner]);
   if (!credential) throw missing();
   if (body.action === "end" && match.close_reason === "leave") return { ok: true };
   checkOpen(match);

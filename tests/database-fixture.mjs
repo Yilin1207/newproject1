@@ -1,3 +1,5 @@
+// Exercise checkpoint compatibility for installations upgrading with old browser tabs.
+process.env.ALLOW_LEGACY_SOLO_CREATION="true";
 import { after } from "node:test";
 import { testDatabase } from "./helpers/test-database.mjs";
 import { closeDatabase } from "../src/lib/postgres.ts";
